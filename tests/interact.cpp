@@ -193,6 +193,7 @@ public:
     PopupWindow window;
     QSignalSpy spy;
     QSignalSpy handBackSpy;
+    QSignalSpy pasteSpy{&window, &PopupWindow::pasteDecided};
 
     QQuickItem *root() const
     {
@@ -214,12 +215,12 @@ public:
         return nullptr;
     }
 
-    void open()
+    void open(const QString &windowClass = QStringLiteral("org.kde.kate"), const QString &windowId = QStringLiteral("window-1"))
     {
         if (window.isVisible()) {
             window.hide();
         }
-        window.Show(100, 100, QStringLiteral("org.kde.kate"));
+        window.Show(100, 100, windowClass, windowId);
         if (!QTest::qWaitForWindowActive(&window)) {
             qWarning("the popup did not become active");
         }
@@ -426,6 +427,155 @@ void testClipboard(Driver &d)
           "every entry finishes fading in");
     QMetaObject::invokeMethod(list, "positionViewAtBeginning");
     QTest::qWait(50);
+
+    const auto touchpad = [&](Qt::ScrollPhase phase, int pixels) {
+        QWheelEvent event(centre, QPointF(centre), QPoint(0, pixels), QPoint(0, pixels * 2), Qt::NoButton, Qt::NoModifier, phase, false);
+        QCoreApplication::sendEvent(&d.window, &event);
+        QTest::qWait(20);
+    };
+    touchpad(Qt::ScrollBegin, 0);
+    touchpad(Qt::ScrollUpdate, -30);
+    touchpad(Qt::ScrollUpdate, -30);
+    check(list->property("scrolling").toBool(), "a touchpad gesture counts as scrolling");
+    QObject *model = list->property("model").value<QObject *>();
+    model->setProperty("filter", QStringLiteral("alpha"));
+    QTest::qWait(60);
+    touchpad(Qt::ScrollEnd, 0);
+    check(!list->property("scrolling").toBool(), "a gesture ends even if the list stopped overflowing");
+    model->setProperty("filter", QString());
+    QTest::qWait(60);
+}
+
+void testPasteFocus(Driver &d)
+{
+    const auto pick = [&] {
+        d.pasteSpy.clear();
+        d.key(Qt::Key_Return);
+    };
+    const auto decided = [&](int timeoutMs) {
+        return QTest::qWaitFor(
+            [&] {
+                return !d.pasteSpy.isEmpty();
+            },
+            timeoutMs);
+    };
+
+    d.open();
+    pick();
+    check(decided(400) && d.pasteSpy.last().at(0).toBool(), "paste goes ahead when focus never left the window");
+    check(!d.pasteSpy.last().at(1).toBool(), "an ordinary window gets Ctrl+V");
+
+    d.open(QStringLiteral("org.kde.konsole"), QStringLiteral("window-2"));
+    pick();
+    check(decided(400) && d.pasteSpy.last().at(1).toBool(), "a terminal gets Ctrl+Shift+V");
+
+    d.open();
+    d.window.WindowActivated(QStringLiteral("the-popup"));
+    pick();
+    QTest::qWait(250);
+    check(d.pasteSpy.isEmpty(), "paste waits while focus hasn't returned");
+    d.window.WindowActivated(QStringLiteral("window-1"));
+    check(d.pasteSpy.size() == 1 && d.pasteSpy.last().at(0).toBool(), "paste follows as soon as focus returns");
+
+    d.open();
+    d.window.WindowActivated(QStringLiteral("another-window"));
+    pick();
+    check(decided(1000) && !d.pasteSpy.last().at(0).toBool(), "paste is abandoned if focus went elsewhere");
+
+    d.open(QStringLiteral("org.kde.kate"), QString());
+    pick();
+    check(decided(1000) && !d.pasteSpy.last().at(0).toBool(), "paste is abandoned with no window to return to");
+}
+
+void addHistoryRow(const QString &uuid, double time, const QString &text, const QByteArray &image);
+
+void testHardening(Driver &d)
+{
+    const auto encoded = [](const char *format) {
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        QImage image(16, 16, QImage::Format_RGB32);
+        image.fill(Qt::cyan);
+        return image.save(&buffer, format) ? bytes : QByteArray();
+    };
+    QList<QPair<QByteArray, QByteArray>> samples;
+    samples.emplaceBack("svg", "<?xml version=\"1.0\"?>\n<!-- A comment -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"/>");
+    for (const char *format : {"tiff", "ico", "avif", "jxl", "heif"}) {
+        const QByteArray bytes = encoded(format);
+        if (bytes.isEmpty()) {
+            qInfo("(%s can't be encoded here, so it isn't tested)", format);
+        } else {
+            samples.emplaceBack(format, bytes);
+        }
+    }
+    for (int i = 0; i < samples.size(); ++i) {
+        addHistoryRow(uuidFor(0x300 + i), 4000 + i, QString(), samples.at(i).second);
+    }
+    const QByteArray unlisted = encoded("pcx");
+    addHistoryRow(uuidFor(0x3ff), 5000, QString(), unlisted);
+    d.open();
+    QQuickItem *list = d.find("clipboardList");
+    const auto entryAt = [&](int index) {
+        QQuickItem *item = nullptr;
+        QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, item), Q_ARG(int, index));
+        return item;
+    };
+    QQuickItem *row = entryAt(0);
+    check(!unlisted.isEmpty() && row && row->property("imageUrl").toString().isEmpty(), "an image type outside the allowed list isn't decoded");
+    for (int i = 0; i < samples.size(); ++i) {
+        QQuickItem *entry = entryAt(int(samples.size()) - i);
+        QQuickItem *decoded = entry ? d.find("decodedImage", entry) : nullptr;
+        const bool shown = decoded && !entry->property("imageUrl").toString().isEmpty()
+            && QTest::qWaitFor(
+                               [&] {
+                                   return decoded->property("status").toInt() == 1;
+                               },
+                               3000);
+        check(shown, QByteArray("a clipboard image in format " + samples.at(i).first + " gets a thumbnail").constData());
+    }
+
+    d.window.hide();
+    QTest::qWait(50);
+    QSignalSpy changed(&d.store, &KlipperStore::changed);
+    QMetaObject::invokeMethod(&d.store, "scheduleReload");
+    QTest::qWait(300);
+    check(changed.isEmpty(), "Klipper's changes aren't read while the popup is hidden");
+
+    const auto ids = [&] {
+        QStringList result;
+        const auto items = d.store.items();
+        for (const ClipItem &item : items) {
+            result.append(item.id);
+        }
+        return result;
+    };
+    const QStringList before = ids();
+    {
+        QSqlDatabase db = QSqlDatabase::database(QStringLiteral("fixture"));
+        db.open();
+        QSqlQuery lock(db);
+        lock.exec(QStringLiteral("BEGIN EXCLUSIVE"));
+        d.store.reload();
+        lock.exec(QStringLiteral("COMMIT"));
+        lock.finish();
+        db.close();
+    }
+    check(!before.isEmpty() && ids() == before, "a busy database keeps the current list");
+
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/clipwin/pins");
+    const auto others = QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther;
+    d.pins.pin(QStringLiteral("private"), QStringLiteral("x"), {});
+    check(QFile::exists(dir + QStringLiteral("/private.pin")) && !(QFile::permissions(dir + QStringLiteral("/private.pin")) & others),
+          "a pin file is readable by its owner only");
+    d.pins.unpin(QStringLiteral("private"), false);
+
+    const auto mode = QFile::permissions(dir);
+    QFile::setPermissions(dir, mode | QFile::ReadOther | QFile::ExeOther);
+    d.pins.pin(QStringLiteral("exposed"), QStringLiteral("x"), {});
+    check(!QFile::exists(dir + QStringLiteral("/exposed.pin")), "nothing is written to a folder others can read");
+    d.pins.unpin(QStringLiteral("exposed"), false);
+    QFile::setPermissions(dir, mode);
 }
 
 void testGrid(Driver &d, QQuickItem *grid, QQuickItem *search, const char *what)
@@ -497,6 +647,21 @@ void testSymbols(Driver &d)
     d.key(Qt::Key_Return);
     QTest::qWait(60);
     check(d.spy.size() == 1, "the next Enter chooses a result");
+    d.open();
+    d.gotoTab(2);
+
+    d.key(Qt::Key_P);
+    d.key(Qt::Key_I);
+    d.key(Qt::Key_Return);
+    QTest::qWait(150);
+    d.key(Qt::Key_N);
+    QTest::qWait(150);
+    d.key(Qt::Key_Backspace);
+    QTest::qWait(150);
+    d.spy.clear();
+    d.key(Qt::Key_Return);
+    QTest::qWait(150);
+    check(d.spy.isEmpty() && d.window.isVisible(), "Enter searches again after the short text was edited");
     d.open();
     d.gotoTab(2);
 
@@ -709,11 +874,13 @@ int main(int argc, char **argv)
         Driver driver;
         driver.open();
         testClipboard(driver);
+        testPasteFocus(driver);
         testSymbols(driver);
         testEmoji(driver);
         testShell(driver);
         testPinThenClearAll(driver);
         testHandBackToKlipper(driver);
+        testHardening(driver);
     }
     qInfo("%d failure(s)", failures);
     return failures ? 1 : 0;

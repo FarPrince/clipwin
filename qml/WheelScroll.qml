@@ -23,6 +23,16 @@ WheelHandler {
     target: null
     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
 
+    // A window that loses focus mid-gesture never gets the end of it.
+    readonly property bool windowActive: view.Window.active
+    onWindowActiveChanged: if (!windowActive) {
+        dragging = false;
+        moved = 0;
+        samples = [];
+        glide.stop();
+        fling.stop();
+    }
+
     function clamped(position) {
         const low = horizontal ? view.originX - view.leftMargin : view.originY - view.topMargin;
         const high = horizontal ? view.originX + view.contentWidth + view.rightMargin - view.width : view.originY + view.contentHeight + view.bottomMargin - view.height;
@@ -34,13 +44,13 @@ WheelHandler {
     }
 
     onWheel: event => {
-        if (!overflows()) {
-            event.accepted = false;
-            return;
-        }
         const pad = (event.device && event.device.type === PointerDevice.TouchPad) || event.phase !== Qt.NoScrollPhase;
         if (pad && event.phase === Qt.ScrollEnd) {
-            release();
+            release(); // Before the overflow check: the list may have shrunk during the gesture.
+            return;
+        }
+        if (!overflows()) {
+            event.accepted = false;
             return;
         }
         view.cancelFlick();

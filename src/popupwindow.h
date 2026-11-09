@@ -4,6 +4,7 @@
 #include <QStringList>
 
 class QMimeData;
+class QTimer;
 class CharacterModel;
 class ClipboardModel;
 class ColorScheme;
@@ -22,11 +23,14 @@ public:
 
 public Q_SLOTS:
     /// Toggles the popup at global compositor coordinates.
-    Q_SCRIPTABLE void Show(int x, int y, const QString &activeWindowClass);
+    Q_SCRIPTABLE void Show(int x, int y, const QString &activeWindowClass, const QString &activeWindowId);
+    /// KWin's report of a focus change, so a paste only goes to the window it was meant for.
+    Q_SCRIPTABLE void WindowActivated(const QString &windowId);
 
 Q_SIGNALS:
     void committed(const QString &text);
     void handedBack(const QString &text);
+    void pasteDecided(bool pasted, bool terminal);
 
 private Q_SLOTS:
     void onTextPicked(const QString &text);
@@ -34,6 +38,8 @@ private Q_SLOTS:
 
 private:
     void commit(QMimeData *data);
+    void tryPaste();
+    void abandonPaste();
     void place(int x, int y);
     bool isTerminal(const QString &windowClass) const;
 
@@ -42,6 +48,11 @@ private:
     ClipboardModel *m_clipboard;
     CharacterModel *m_symbols;
     ColorScheme *m_colors;
+    QTimer *m_pasteDelay;
+    QTimer *m_pasteGiveUp;
     QString m_activeClass;
+    QString m_targetWindow;
+    QString m_focusedWindow;
     QStringList m_terminalClasses;
+    bool m_pastePending = false;
 };

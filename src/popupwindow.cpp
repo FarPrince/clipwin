@@ -34,6 +34,7 @@ constexpr int WindowWidth = 372;
 constexpr int WindowHeight = 472;
 constexpr int ScreenGap = 8;
 constexpr int FocusReturnMs = 120;
+constexpr int FocusGiveUpMs = 600;
 constexpr int DeactivateGraceMs = 60;
 
 // Matched against each dot-separated part of the window class, lowercased, so
@@ -71,7 +72,16 @@ PopupWindow::PopupWindow(KlipperStore *store, PinStore *pins, PasteInjector *inj
     , m_clipboard(new ClipboardModel(store, pins, this))
     , m_symbols(new CharacterModel(this))
     , m_colors(new ColorScheme(this))
+    , m_pasteDelay(new QTimer(this))
+    , m_pasteGiveUp(new QTimer(this))
 {
+    m_pasteDelay->setSingleShot(true);
+    m_pasteDelay->setInterval(FocusReturnMs);
+    connect(m_pasteDelay, &QTimer::timeout, this, &PopupWindow::tryPaste);
+    m_pasteGiveUp->setSingleShot(true);
+    m_pasteGiveUp->setInterval(FocusGiveUpMs);
+    connect(m_pasteGiveUp, &QTimer::timeout, this, &PopupWindow::abandonPaste);
+
     setFlag(Qt::FramelessWindowHint);
     setColor(Qt::transparent);
     setResizeMode(QQuickView::SizeRootObjectToView);
@@ -113,6 +123,12 @@ PopupWindow::PopupWindow(KlipperStore *store, PinStore *pins, PasteInjector *inj
         }
     });
 
+    connect(this, &QWindow::visibleChanged, this, [this](bool visible) {
+        if (!visible) {
+            m_clipboard->popupClosed();
+        }
+    });
+
     connect(this, &QWindow::activeChanged, this, [this] {
         if (isActive() || !isVisible()) {
             return;
@@ -135,13 +151,18 @@ PopupWindow::PopupWindow(KlipperStore *store, PinStore *pins, PasteInjector *inj
     }
 }
 
-void PopupWindow::Show(int x, int y, const QString &activeWindowClass)
+void PopupWindow::Show(int x, int y, const QString &activeWindowClass, const QString &activeWindowId)
 {
     if (isVisible()) {
         QMetaObject::invokeMethod(rootObject(), "animateClose");
         return;
     }
+    m_pastePending = false;
+    m_pasteDelay->stop();
+    m_pasteGiveUp->stop();
     m_activeClass = activeWindowClass;
+    m_targetWindow = activeWindowId;
+    m_focusedWindow = activeWindowId;
     m_clipboard->prepareToOpen();
     QMetaObject::invokeMethod(rootObject(), "prepareToOpen");
     place(x, y);
@@ -197,17 +218,47 @@ void PopupWindow::commit(QMimeData *data)
         return;
     }
     Q_EMIT committed(data->text());
-    if (!m_injector) {
+    if (m_injector) {
+        // Wayland only honours clipboard changes from the focused client, so this
+        // has to happen before hiding. The clipboard takes ownership of data.
+        QApplication::clipboard()->setMimeData(data);
+    } else {
         delete data;
-        hide();
+    }
+    hide(); // At once, because the paste shouldn't wait on an animation.
+    m_pastePending = true;
+    m_pasteDelay->start();
+    m_pasteGiveUp->start();
+}
+
+void PopupWindow::WindowActivated(const QString &windowId)
+{
+    m_focusedWindow = windowId;
+    if (!m_pasteDelay->isActive()) {
+        tryPaste();
+    }
+}
+
+void PopupWindow::tryPaste()
+{
+    // Keystrokes go to whatever has focus, and the entry could be a password.
+    if (!m_pastePending || m_targetWindow.isEmpty() || m_focusedWindow != m_targetWindow) {
         return;
     }
-    // Wayland only honours clipboard changes from the focused client, so this
-    // has to happen before hiding. The clipboard takes ownership of data.
-    QApplication::clipboard()->setMimeData(data);
-    hide(); // At once, because the paste shouldn't wait on an animation.
+    m_pastePending = false;
+    m_pasteGiveUp->stop();
     const bool terminal = isTerminal(m_activeClass);
-    QTimer::singleShot(FocusReturnMs, m_injector, [this, terminal] {
+    Q_EMIT pasteDecided(true, terminal);
+    if (m_injector) {
         m_injector->paste(terminal);
-    });
+    }
+}
+
+void PopupWindow::abandonPaste()
+{
+    m_pastePending = false;
+    Q_EMIT pasteDecided(false, false);
+    if (m_injector) {
+        m_injector->notifyNotPasted();
+    }
 }

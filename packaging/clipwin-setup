@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Enables ClipWin's KWin script for this user and gives it Meta+V, which Klipper
+# holds by default. Shortcuts are per-user, so the package can't do this itself:
+# it runs once at login, and can be run by hand right after installing.
+#
+#   clipwin-setup                 Set up now
+#   clipwin-setup --first-login   Set up unless it has already been done
+set -uo pipefail
+
+readonly META_V=268435542 # Qt::META | Qt::Key_V
+readonly ATTEMPTS=20
+stamp="${XDG_STATE_HOME:-$HOME/.local/state}/clipwin/shortcut-configured"
+
+if [[ "${1:-}" == "--first-login" && -e "$stamp" ]]; then
+    exit 0 # A later change of shortcut by the user stays as they left it.
+fi
+
+kwin() {
+    gdbus call --session --timeout 5 --dest org.kde.KWin --object-path "$1" --method "$2" >/dev/null
+}
+
+kwriteconfig6 --file kwinrc --group Plugins --key clipwinEnabled true
+kwin /KWin org.kde.KWin.reconfigure
+kwin /Scripting org.kde.kwin.Scripting.start # Loads newly enabled scripts.
+
+# The script registers its shortcut a moment after KWin loads it.
+for ((attempt = 0; attempt < ATTEMPTS; attempt++)); do
+    clipwin-set-shortcut meta-v >/dev/null 2>&1
+    if clipwin-set-shortcut status 2>/dev/null | grep -q "^ClipWin:.*\b$META_V\b"; then
+        mkdir -p "$(dirname "$stamp")"
+        touch "$stamp"
+        echo "Done. Press Meta+V to open ClipWin."
+        exit 0
+    fi
+    sleep 1
+done
+
+echo "ClipWin couldn't take Meta+V. Log out and back in, then run clipwin-setup." >&2
+exit 1

@@ -17,7 +17,6 @@ Item {
 
     function reset() {
         search.text = "";
-        searchedShortText = "";
         page.model.reset();
         grid.currentIndex = page.model.startRow();
         grid.keyboardActive = false;
@@ -59,7 +58,10 @@ Item {
             width: parent.width
             cs: page.cs
             placeholderText: qsTr("Search symbols")
-            onTextChanged: page.model.setSearch(text)
+            onTextChanged: {
+                page.searchedShortText = "";
+                page.model.setSearch(text);
+            }
             onActiveFocusChanged: if (activeFocus)
                 grid.keyboardActive = false
             onNavigate: key => grid.moveBy(key)

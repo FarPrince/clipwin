@@ -24,6 +24,8 @@ else
 fi
 kwriteconfig6 --file kwinrc --group Plugins --key clipwinEnabled true
 qdbus-qt6 org.kde.KWin /KWin reconfigure
+# A script that's already loaded keeps running its old code otherwise.
+qdbus-qt6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript clipwin >/dev/null
 qdbus-qt6 org.kde.KWin /Scripting org.kde.kwin.Scripting.start # Loads newly enabled scripts.
 # The session bus doesn't notice new service files by itself.
 gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \

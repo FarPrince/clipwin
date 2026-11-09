@@ -21,6 +21,7 @@ int main(int argc, char **argv)
         PasteInjector injector;
         const bool allowed = injector.start();
         puts(allowed ? "KWin allows automatic paste." : "KWin does not allow automatic paste.");
+        puts(PasteInjector::activeLayoutIsLatin() ? "Paste sends the V keysym." : "Paste sends the physical V key.");
         return allowed ? 0 : 1;
     }
 

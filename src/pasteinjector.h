@@ -18,11 +18,17 @@ public:
     /// Returns whether KWin granted the interface.
     bool start();
     void paste(bool terminal);
+    /// Tells the user the entry was copied but focus never came back to paste it.
+    void notifyNotPasted();
+
+    /// Whether the current keyboard layout has a V. True if Plasma can't say.
+    static bool activeLayoutIsLatin();
 
 private:
     void sendKey(int keysym, bool pressed);
-    void notifyCopiedOnly();
+    void notify(const QString &body);
 
     org_kde_kwin_fake_input *m_input = nullptr;
     bool m_notified = false;
+    bool m_physicalV = false;
 };

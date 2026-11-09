@@ -42,6 +42,8 @@ public:
 
     /// Called each time the popup opens.
     void prepareToOpen();
+    /// Stops refreshing a list nobody can see. The next open reloads it.
+    void popupClosed();
 
     Q_INVOKABLE void pick(int row);
     Q_INVOKABLE void togglePin(int row);
@@ -67,9 +69,14 @@ private:
         QSize imageSize;
     };
 
+    struct MeasuredImage {
+        QSize natural;
+        QByteArray bytes; // For an entry with its own copy: the format that can be decoded.
+    };
+
     void rebuild();
     void retryImages();
-    void measureImage(Entry &entry, const QHash<QString, QSize> &known);
+    void measureImage(Entry &entry, const QHash<QString, MeasuredImage> &known);
     void showEntries(const QList<Entry> &target);
     QList<Entry> matching(const QList<Entry> &entries) const;
     static bool isInHistory(const Pin &pin, const QList<ClipItem> &items);
@@ -80,7 +87,7 @@ private:
     QTimer *m_imageRetry;
     QList<Entry> m_entries;
     QList<Entry> m_visible; // What the view shows: m_entries that match the filter.
-    QHash<QString, QSize> m_imageSizes; // Content-addressed, so a size never goes stale.
+    QHash<QString, MeasuredImage> m_images; // Content-addressed, so an entry never goes stale.
     QString m_filter;
     bool m_resetOnNextUpdate = true; // Nothing animates while the popup is closed.
     bool m_missingImage = false;

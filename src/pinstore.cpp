@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
@@ -16,15 +17,21 @@ namespace
 constexpr auto PrivateDir = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
 constexpr auto PrivateFile = QFile::ReadOwner | QFile::WriteOwner;
 
-// Clipboard contents can be sensitive, so the file is never world-readable.
+constexpr auto OpenToOthers = QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther;
+
+// Clipboard contents can be sensitive, so nothing is written where others could
+// read it, and the file is private before it holds anything.
 void writePrivate(const QString &path, const QByteArray &bytes)
 {
+    const QString directory = QFileInfo(path).absolutePath();
+    if (QFile::permissions(directory) & OpenToOthers) {
+        qWarning("Not saving to %s, because others can read that folder", qPrintable(directory));
+        return;
+    }
     QSaveFile file(path);
-    if (file.open(QIODevice::WriteOnly)) {
+    if (file.open(QIODevice::WriteOnly) && file.setPermissions(PrivateFile)) {
         file.write(bytes);
-        if (file.commit()) {
-            QFile::setPermissions(path, PrivateFile);
-        }
+        file.commit();
     }
 }
 

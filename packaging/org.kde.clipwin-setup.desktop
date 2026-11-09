@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ClipWin setup
+Comment=Gives ClipWin the Meta+V shortcut the first time you log in
+Exec=/usr/bin/clipwin-setup --first-login
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-StartupNotify=false

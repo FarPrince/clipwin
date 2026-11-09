@@ -12,7 +12,9 @@
 #include <QMutexLocker>
 #include <QQuickImageProvider>
 #include <QSet>
+#include <QSignalBlocker>
 #include <QTimer>
+#include <QtEndian>
 
 #include <algorithm>
 #include <iterator>
@@ -25,6 +27,7 @@ constexpr int MaxImageHeight = 100;
 constexpr int ImageRetryMs = 400;
 constexpr int ImageMaxRetries = 8;
 constexpr int PreviewSourceChars = 2000;
+constexpr int ImageHeaderBytes = 1024; // An SVG can open with an XML prolog and a comment.
 
 QMimeData *toMimeData(const ClipFormats &formats, const QString &text)
 {
@@ -38,6 +41,80 @@ QMimeData *toMimeData(const ClipFormats &formats, const QString &text)
     return data;
 }
 
+/// HEIC and AVIF share a container, and its "ftyp" box lists brands saying which one a file is.
+QByteArray isoMediaImageFormat(const QByteArray &head)
+{
+    if (head.mid(4, 4) != "ftyp") {
+        return {};
+    }
+    static const QByteArrayList HeifBrands = {"heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1"};
+    const qsizetype end = std::min<qsizetype>(qFromBigEndian<quint32>(head.constData()), head.size());
+    bool heif = false;
+    // The main brand, then a version number, then the compatible brands.
+    for (qsizetype at = 8; at + 4 <= end; at += at == 8 ? 8 : 4) {
+        const QByteArray brand = head.mid(at, 4);
+        if (brand == "avif" || brand == "avis") {
+            return "avif"; // Checked first, because AVIF files list mif1 too.
+        }
+        heif = heif || HeifBrands.contains(brand);
+    }
+    return heif ? "heif" : QByteArray();
+}
+
+/// The clipboard holds whatever any program put there, so only the decoders for
+/// common formats ever see it, whichever other image plugins are installed.
+QByteArray allowedImageFormat(const QByteArray &head)
+{
+    if (const QByteArray isoMedia = isoMediaImageFormat(head); !isoMedia.isEmpty()) {
+        return isoMedia;
+    }
+    if (head.startsWith("\xff\x0a") || head.startsWith(QByteArrayView("\0\0\0\x0cJXL \r\n\x87\n", 12))) {
+        return "jxl";
+    }
+    if (head.startsWith(QByteArrayView("II*\0", 4)) || head.startsWith(QByteArrayView("MM\0*", 4))) {
+        return "tiff";
+    }
+    if (head.startsWith(QByteArrayView("\0\0\1\0", 4))) {
+        return "ico";
+    }
+    if (head.trimmed().startsWith('<') && head.contains("<svg")) {
+        return "svg";
+    }
+    if (head.startsWith("\x89PNG\r\n\x1a\n")) {
+        return "png";
+    }
+    if (head.startsWith("\xff\xd8\xff")) {
+        return "jpeg";
+    }
+    if (head.startsWith("GIF8")) {
+        return "gif";
+    }
+    if (head.startsWith("BM")) {
+        return "bmp";
+    }
+    if (head.startsWith("RIFF") && head.mid(8, 4) == "WEBP") {
+        return "webp";
+    }
+    return {};
+}
+
+/// Returns false if the reader's device can't be read or isn't an allowed format.
+bool restrictToAllowedFormat(QImageReader &reader)
+{
+    QIODevice *device = reader.device();
+    if (!device || (!device->isOpen() && !device->open(QIODevice::ReadOnly))) {
+        return false;
+    }
+    const QByteArray format = allowedImageFormat(device->peek(ImageHeaderBytes));
+    if (format.isEmpty()) {
+        return false;
+    }
+    reader.setFormat(format);
+    reader.setAutoDetectImageFormat(false);
+    reader.setAutoTransform(true);
+    return true;
+}
+
 /// A format that sorts first isn't necessarily one Qt has a decoder for.
 QByteArray decodableImage(const ClipFormats &formats)
 {
@@ -48,8 +125,7 @@ QByteArray decodableImage(const ClipFormats &formats)
         QByteArray bytes = it.value();
         QBuffer buffer(&bytes);
         QImageReader reader(&buffer);
-        reader.setDecideFormatFromContent(true);
-        if (reader.canRead()) {
+        if (restrictToAllowedFormat(reader) && reader.canRead()) {
             return bytes;
         }
     }
@@ -105,13 +181,14 @@ public:
         } else {
             reader.setFileName(source.path);
         }
-        reader.setDecideFormatFromContent(true);
-        reader.setAutoTransform(true);
-        const QSize natural = reader.size();
-        if (natural.isValid() && requestedSize.isValid() && (natural.width() > requestedSize.width() || natural.height() > requestedSize.height())) {
-            reader.setScaledSize(natural.scaled(requestedSize, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
+        QImage image;
+        if (restrictToAllowedFormat(reader)) {
+            const QSize natural = reader.size();
+            if (natural.isValid() && requestedSize.isValid() && (natural.width() > requestedSize.width() || natural.height() > requestedSize.height())) {
+                reader.setScaledSize(natural.scaled(requestedSize, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
+            }
+            image = reader.read();
         }
-        const QImage image = reader.read();
         if (size) {
             *size = image.size();
         }
@@ -204,31 +281,36 @@ void ClipboardModel::prepareToOpen()
     }
     m_imageRetries = 0;
     m_resetOnNextUpdate = true;
+    m_store->setWatching(true);
     m_store->reload(); // Its changed signal runs rebuild().
 }
 
-void ClipboardModel::measureImage(Entry &entry, const QHash<QString, QSize> &known)
+void ClipboardModel::popupClosed()
+{
+    m_store->setWatching(false);
+    m_imageRetry->stop();
+}
+
+void ClipboardModel::measureImage(Entry &entry, const QHash<QString, MeasuredImage> &known)
 {
     const bool ownCopy = entry.pinned || entry.kept;
-    if (ownCopy) {
-        entry.imageBytes = decodableImage(entry.pinnedFormats);
-        if (entry.imageBytes.isEmpty()) {
-            return;
-        }
-    }
     const QString key = (ownCopy ? QStringLiteral("own:") : QStringLiteral("klipper:")) + entry.item.id;
-    QSize natural = known.value(key);
-    if (!natural.isValid()) {
-        QBuffer buffer(&entry.imageBytes);
+    MeasuredImage measured = known.value(key);
+    if (!measured.natural.isValid()) {
+        if (ownCopy) {
+            measured.bytes = decodableImage(entry.pinnedFormats);
+            if (measured.bytes.isEmpty()) {
+                return;
+            }
+        }
+        QBuffer buffer(&measured.bytes);
         QImageReader reader;
         if (ownCopy) {
             reader.setDevice(&buffer);
         } else if (!entry.item.imagePath.isEmpty()) {
             reader.setFileName(entry.item.imagePath);
         }
-        reader.setDecideFormatFromContent(true);
-        reader.setAutoTransform(true);
-        if (!reader.device() || !reader.canRead()) {
+        if (!restrictToAllowedFormat(reader) || !reader.canRead()) {
             // Klipper can add the row before its image is attached or its file is
             // written, which shows up as an unreadable file or a blank entry.
             if (!ownCopy && (!entry.item.imagePath.isEmpty() || entry.item.text.trimmed().isEmpty())) {
@@ -236,10 +318,11 @@ void ClipboardModel::measureImage(Entry &entry, const QHash<QString, QSize> &kno
             }
             return;
         }
-        natural = reader.size();
+        measured.natural = reader.size();
     }
-    m_imageSizes.insert(key, natural);
-    entry.imageSize = fittedSize(natural);
+    m_images.insert(key, measured);
+    entry.imageBytes = measured.bytes;
+    entry.imageSize = fittedSize(measured.natural);
     entry.imageUrl = QStringLiteral("image://clip/") + providerId(entry.item.id);
 }
 
@@ -260,10 +343,10 @@ void ClipboardModel::rebuild()
 {
     QList<Entry> entries;
     m_missingImage = false;
-    const QHash<QString, QSize> knownSizes = std::exchange(m_imageSizes, {});
+    const QHash<QString, MeasuredImage> knownImages = std::exchange(m_images, {});
 
     const auto addEntry = [&](Entry entry) {
-        measureImage(entry, knownSizes);
+        measureImage(entry, knownImages);
         if (entry.imageUrl.isEmpty()) {
             QString text = entry.item.text.trimmed().left(PreviewSourceChars);
             text.replace(QLatin1Char('\t'), QStringLiteral("    "));
@@ -427,7 +510,12 @@ void ClipboardModel::togglePin(int row)
     }
     const Entry entry = m_visible.at(row);
     if (entry.pinned) {
-        m_store->reload(); // Clear all may have only just happened.
+        {
+            // Clear all may have only just happened. Quietly, because the
+            // rebuild below is the one that reflects the unpin.
+            const QSignalBlocker quiet(m_store);
+            m_store->reload();
+        }
         const bool inHistory = isInHistory(Pin{entry.item.id, entry.item.text, entry.pinnedFormats}, m_store->items());
         m_pins->unpin(entry.item.id, !inHistory);
         if (!inHistory) {

@@ -2,7 +2,7 @@
 %global debug_package %{nil}
 
 Name:           clipwin
-Version:        2.0
+Version:        2.0.1
 Release:        1%{?dist}
 Summary:        Windows-style clipboard, emoji and symbol popup for KDE Plasma
 # The project hasn't chosen a license yet.
@@ -72,5 +72,8 @@ install -pm 644 packaging/org.kde.clipwin-setup.desktop %{buildroot}%{_sysconfdi
 %config(noreplace) %{_sysconfdir}/xdg/autostart/org.kde.clipwin-setup.desktop
 
 %changelog
+* Tue Nov 10 2026 FarPrince <FarPrince@users.noreply.github.com> - 2.0.1-1
+- Fix clipwin-setup reporting failure after it had taken Meta+V
+
 * Mon Nov 09 2026 FarPrince <FarPrince@users.noreply.github.com> - 2.0-1
 - First packaged release, using Meta+V

@@ -26,7 +26,10 @@ kwin /Scripting org.kde.kwin.Scripting.start # Loads newly enabled scripts.
 # The script registers its shortcut a moment after KWin loads it.
 for ((attempt = 0; attempt < ATTEMPTS; attempt++)); do
     clipwin-set-shortcut meta-v >/dev/null 2>&1
-    if clipwin-set-shortcut status 2>/dev/null | grep -q "^ClipWin:.*\b$META_V\b"; then
+    # Not a pipe: grep -q would stop at its match and kill the rest of the
+    # status output, which pipefail then reports as a failure.
+    status=$(clipwin-set-shortcut status 2>/dev/null)
+    if grep -q "^ClipWin:.*\b$META_V\b" <<<"$status"; then
         mkdir -p "$(dirname "$stamp")"
         touch "$stamp"
         echo "Done. Press Meta+V to open ClipWin."

@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "ClipWin"
+            }
+        ],
+        "Description": "Opens the ClipWin clipboard, emoji and symbol panel at the mouse",
+        "Id": "clipwin",
+        "Name": "ClipWin",
+        "Version": "1.0"
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}

@@ -1,33 +1,37 @@
 #include "popupwindow.h"
 
-#include "clipboardpage.h"
-#include "emojipage.h"
+#include "charactermodel.h"
+#include "clipboardmodel.h"
+#include "colorscheme.h"
 #include "klipperstore.h"
 #include "pasteinjector.h"
-#include "symbolpage.h"
 
 #include <LayerShellQt/Window>
 
 #include <QApplication>
 #include <QClipboard>
 #include <QGuiApplication>
-#include <QKeyEvent>
 #include <QMimeData>
-#include <QPainter>
+#include <QQmlEngine>
+#include <QQmlError>
+#include <QQuickImageProvider>
+#include <QQuickItem>
 #include <QScreen>
 #include <QSettings>
-#include <QTabBar>
-#include <QTabWidget>
 #include <QTimer>
-#include <QVBoxLayout>
-#include <QWindow>
+#include <QtQml/qqmlextensionplugin.h>
 
 #include <algorithm>
 
+Q_IMPORT_QML_PLUGIN(M3EPlugin)
+Q_IMPORT_QML_PLUGIN(ClipWinPlugin)
+
 namespace
 {
-constexpr int PopupWidth = 360;
-constexpr int PopupHeight = 460;
+// The panel is 360x460. The window is a little larger so the opening spring's
+// overshoot isn't cut off at the surface edge.
+constexpr int WindowWidth = 372;
+constexpr int WindowHeight = 472;
 constexpr int ScreenGap = 8;
 constexpr int FocusReturnMs = 120;
 constexpr int DeactivateGraceMs = 60;
@@ -49,10 +53,16 @@ const QStringList DefaultTerminalClasses = {
 PopupWindow::PopupWindow(KlipperStore *store, PinStore *pins, PasteInjector *injector)
     : m_store(store)
     , m_injector(injector)
+    , m_clipboard(new ClipboardModel(store, pins, this))
+    , m_symbols(new CharacterModel(this))
+    , m_colors(new ColorScheme(this))
 {
-    setWindowFlag(Qt::FramelessWindowHint);
-    setAttribute(Qt::WA_TranslucentBackground);
-    setFixedSize(PopupWidth, PopupHeight);
+    setFlag(Qt::FramelessWindowHint);
+    setColor(Qt::transparent);
+    setResizeMode(QQuickView::SizeRootObjectToView);
+    setMinimumSize(QSize(WindowWidth, WindowHeight));
+    setMaximumSize(QSize(WindowWidth, WindowHeight));
+    resize(WindowWidth, WindowHeight);
 
     QSettings settings(QStringLiteral("clipwin"), QStringLiteral("clipwin"));
     if (!settings.contains(QStringLiteral("terminalClasses"))) {
@@ -60,32 +70,48 @@ PopupWindow::PopupWindow(KlipperStore *store, PinStore *pins, PasteInjector *inj
     }
     m_terminalClasses = settings.value(QStringLiteral("terminalClasses")).toStringList();
 
-    m_clipboard = new ClipboardPage(store, pins, this);
-    m_emoji = new EmojiPage(this);
-    m_symbols = new SymbolPage(this);
-
-    m_tabs = new QTabWidget(this);
-    m_tabs->setDocumentMode(true);
-    m_tabs->tabBar()->setExpanding(true); // Document mode turns this off by default.
-    m_tabs->setFocusPolicy(Qt::NoFocus);
-    m_tabs->addTab(m_clipboard, tr("Clipboard"));
-    m_tabs->addTab(m_emoji, tr("Emoji"));
-    m_tabs->addTab(m_symbols, tr("Symbols"));
-
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(6, 6, 6, 6);
-    layout->addWidget(m_tabs);
-
-    connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
-        focusCurrentPage();
+    engine()->addImageProvider(QStringLiteral("clip"), m_clipboard->createImageProvider());
+    setInitialProperties({
+        {QStringLiteral("clipboard"), QVariant::fromValue(m_clipboard)},
+        {QStringLiteral("symbols"), QVariant::fromValue(m_symbols)},
+        {QStringLiteral("colors"), QVariant::fromValue(m_colors)},
     });
-    connect(m_clipboard, &ClipboardPage::picked, this, &PopupWindow::commit);
-    connect(m_emoji, &EmojiPage::picked, this, &PopupWindow::commit);
-    connect(m_symbols, &SymbolPage::picked, this, &PopupWindow::commit);
+    loadFromModule("ClipWin", "Main");
+    if (status() != QQuickView::Ready) {
+        const auto failures = errors();
+        for (const QQmlError &error : failures) {
+            qWarning("%s", qPrintable(error.toString()));
+        }
+        qFatal("ClipWin's interface failed to load");
+    }
+
+    connect(rootObject(), SIGNAL(textPicked(QString)), this, SLOT(onTextPicked(QString)));
+    connect(rootObject(), SIGNAL(closeRequested()), this, SLOT(onCloseRequested()));
+    connect(m_clipboard, &ClipboardModel::picked, this, &PopupWindow::commit);
+    connect(m_clipboard, &ClipboardModel::handBack, this, [this](QMimeData *data) {
+        Q_EMIT handedBack(data->text());
+        if (m_injector) {
+            // The popup still has focus here, which Wayland requires.
+            QApplication::clipboard()->setMimeData(data);
+        } else {
+            delete data;
+        }
+    });
+
+    connect(this, &QWindow::activeChanged, this, [this] {
+        if (isActive() || !isVisible()) {
+            return;
+        }
+        QTimer::singleShot(DeactivateGraceMs, this, [this] {
+            if (isVisible() && !isActive()) {
+                hide(); // Nobody is looking, so there's no closing animation.
+            }
+        });
+    });
 
     if (QGuiApplication::platformName() == QLatin1String("wayland")) {
-        winId(); // Creates the QWindow the layer-shell role attaches to.
-        auto *layer = LayerShellQt::Window::get(windowHandle());
+        create(); // The QWindow the layer-shell role attaches to.
+        auto *layer = LayerShellQt::Window::get(this);
         layer->setScope(QStringLiteral("clipwin"));
         layer->setLayer(LayerShellQt::Window::LayerOverlay);
         layer->setAnchors({LayerShellQt::Window::AnchorTop, LayerShellQt::Window::AnchorLeft});
@@ -97,45 +123,36 @@ PopupWindow::PopupWindow(KlipperStore *store, PinStore *pins, PasteInjector *inj
 void PopupWindow::Show(int x, int y, const QString &activeWindowClass)
 {
     if (isVisible()) {
-        hide();
+        QMetaObject::invokeMethod(rootObject(), "animateClose");
         return;
     }
     m_activeClass = activeWindowClass;
     m_store->reload();
-    m_clipboard->reset();
-    m_emoji->reset();
-    m_symbols->reset();
-    m_tabs->setCurrentIndex(0);
+    m_clipboard->prepareToOpen();
+    QMetaObject::invokeMethod(rootObject(), "prepareToOpen");
     place(x, y);
     show();
-    if (windowHandle()) {
-        windowHandle()->requestActivate();
-    }
-    focusCurrentPage();
-}
-
-void PopupWindow::setCurrentPage(int index)
-{
-    m_tabs->setCurrentIndex(index);
+    requestActivate();
+    QMetaObject::invokeMethod(rootObject(), "animateOpen");
 }
 
 void PopupWindow::place(int x, int y)
 {
     const QPoint cursor(x, y);
-    QScreen *screen = QGuiApplication::screenAt(cursor);
-    if (!screen) {
-        screen = QGuiApplication::primaryScreen();
+    QScreen *target = QGuiApplication::screenAt(cursor);
+    if (!target) {
+        target = QGuiApplication::primaryScreen();
     }
-    const QRect area = screen->geometry();
-    const int left = std::clamp(x, area.left() + ScreenGap, std::max(area.left() + ScreenGap, area.left() + area.width() - PopupWidth - ScreenGap));
-    const int top = std::clamp(y, area.top() + ScreenGap, std::max(area.top() + ScreenGap, area.top() + area.height() - PopupHeight - ScreenGap));
+    const QRect area = target->geometry();
+    const int left = std::clamp(x, area.left() + ScreenGap, std::max(area.left() + ScreenGap, area.left() + area.width() - WindowWidth - ScreenGap));
+    const int top = std::clamp(y, area.top() + ScreenGap, std::max(area.top() + ScreenGap, area.top() + area.height() - WindowHeight - ScreenGap));
 
     if (QGuiApplication::platformName() == QLatin1String("wayland")) {
-        auto *layer = LayerShellQt::Window::get(windowHandle());
-        layer->setScreen(screen);
+        auto *layer = LayerShellQt::Window::get(this);
+        layer->setScreen(target);
         layer->setMargins(QMargins(left - area.left(), top - area.top(), 0, 0));
     } else {
-        move(left, top);
+        setPosition(left, top);
     }
 }
 
@@ -147,88 +164,36 @@ bool PopupWindow::isTerminal(const QString &windowClass) const
     });
 }
 
+void PopupWindow::onTextPicked(const QString &text)
+{
+    auto *data = new QMimeData;
+    data->setText(text);
+    commit(data);
+}
+
+void PopupWindow::onCloseRequested()
+{
+    hide();
+}
+
 void PopupWindow::commit(QMimeData *data)
 {
-    if (!isVisible()) { // A single click can emit both clicked and activated.
+    if (!isVisible()) {
         delete data;
+        return;
+    }
+    Q_EMIT committed(data->text());
+    if (!m_injector) {
+        delete data;
+        hide();
         return;
     }
     // Wayland only honours clipboard changes from the focused client, so this
     // has to happen before hiding. The clipboard takes ownership of data.
     QApplication::clipboard()->setMimeData(data);
-    hide();
+    hide(); // At once, because the paste shouldn't wait on an animation.
     const bool terminal = isTerminal(m_activeClass);
     QTimer::singleShot(FocusReturnMs, m_injector, [this, terminal] {
         m_injector->paste(terminal);
     });
-}
-
-void PopupWindow::focusCurrentPage()
-{
-    QWidget *page = m_tabs->currentWidget();
-    if (page == m_clipboard) {
-        m_clipboard->focusSearch();
-    } else if (page == m_emoji) {
-        m_emoji->activate();
-    } else {
-        m_symbols->focusSearch();
-    }
-}
-
-bool PopupWindow::eventFilter(QObject *watched, QEvent *event)
-{
-    // Installed on the application so these beat KCharSelect and QML, which
-    // would otherwise consume Tab and Escape themselves.
-    if (event->type() == QEvent::KeyPress && !QApplication::activePopupWidget()) {
-        auto *key = static_cast<QKeyEvent *>(event);
-        if (key->key() == Qt::Key_Escape) {
-            hide();
-            return true;
-        }
-        if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) {
-            const int count = m_tabs->count();
-            const int step = key->key() == Qt::Key_Backtab ? count - 1 : 1;
-            m_tabs->setCurrentIndex((m_tabs->currentIndex() + step) % count);
-            return true;
-        }
-    }
-    return QWidget::eventFilter(watched, event);
-}
-
-void PopupWindow::changeEvent(QEvent *event)
-{
-    QWidget::changeEvent(event);
-    if (event->type() != QEvent::ActivationChange || isActiveWindow() || !isVisible()) {
-        return;
-    }
-    // Opening a combo box in KCharSelect briefly deactivates this window, so
-    // confirm that nothing of ours has focus before closing.
-    QTimer::singleShot(DeactivateGraceMs, this, [this] {
-        if (isVisible() && !QApplication::activeWindow() && !QApplication::activePopupWidget()) {
-            hide();
-        }
-    });
-}
-
-void PopupWindow::showEvent(QShowEvent *event)
-{
-    QWidget::showEvent(event);
-    qApp->installEventFilter(this);
-}
-
-void PopupWindow::hideEvent(QHideEvent *event)
-{
-    qApp->removeEventFilter(this);
-    QWidget::hideEvent(event);
-}
-
-void PopupWindow::paintEvent(QPaintEvent *)
-{
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setBrush(palette().window());
-    QColor border = palette().windowText().color();
-    border.setAlphaF(0.25);
-    painter.setPen(border);
-    painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
 }

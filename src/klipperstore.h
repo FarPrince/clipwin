@@ -25,10 +25,11 @@ class KlipperStore : public QObject
 
 public:
     explicit KlipperStore(QObject *parent = nullptr);
+    ~KlipperStore() override = default;
 
     QList<ClipItem> items() const;
     ClipFormats formats(const ClipItem &item) const;
-    void clearHistory();
+    virtual void clearHistory();
 
 public Q_SLOTS:
     void reload();

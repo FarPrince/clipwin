@@ -35,7 +35,10 @@ PinStore::PinStore()
     QDir().mkpath(m_dir + QStringLiteral("/pins"));
     QFile::setPermissions(m_dir, PrivateDir);
     QFile::setPermissions(m_dir + QStringLiteral("/pins"), PrivateDir);
-    loadPins();
+    QDir().mkpath(m_dir + QStringLiteral("/kept"));
+    QFile::setPermissions(m_dir + QStringLiteral("/kept"), PrivateDir);
+    m_pins = loadEntries(QStringLiteral("pins"));
+    m_kept = loadEntries(QStringLiteral("kept"));
     loadHidden();
 }
 
@@ -44,9 +47,15 @@ QString PinStore::pinPath(const QString &id) const
     return m_dir + QStringLiteral("/pins/") + id + QStringLiteral(".pin");
 }
 
-void PinStore::loadPins()
+QString PinStore::keptPath(const QString &id) const
 {
-    const auto files = QDir(m_dir + QStringLiteral("/pins")).entryInfoList({QStringLiteral("*.pin")}, QDir::Files);
+    return m_dir + QStringLiteral("/kept/") + id + QStringLiteral(".pin");
+}
+
+QList<Pin> PinStore::loadEntries(const QString &subdirectory) const
+{
+    QList<Pin> entries;
+    const auto files = QDir(m_dir + QLatin1Char('/') + subdirectory).entryInfoList({QStringLiteral("*.pin")}, QDir::Files);
     for (const QFileInfo &info : files) {
         QFile file(info.absoluteFilePath());
         if (!file.open(QIODevice::ReadOnly)) {
@@ -58,12 +67,13 @@ void PinStore::loadPins()
         pin.id = info.completeBaseName();
         in >> pin.text >> pin.formats >> pin.pinnedAt;
         if (in.status() == QDataStream::Ok) {
-            m_pins.append(pin);
+            entries.append(pin);
         }
     }
-    std::sort(m_pins.begin(), m_pins.end(), [](const Pin &a, const Pin &b) {
+    std::sort(entries.begin(), entries.end(), [](const Pin &a, const Pin &b) {
         return a.pinnedAt > b.pinnedAt;
     });
+    return entries;
 }
 
 QList<Pin> PinStore::pins() const
@@ -83,6 +93,7 @@ void PinStore::pin(const QString &id, const QString &text, const ClipFormats &fo
     if (isPinned(id)) {
         return;
     }
+    forgetKept(id);
     Pin pin{id, text, formats, QDateTime::currentMSecsSinceEpoch()};
     QByteArray bytes;
     QDataStream out(&bytes, QIODevice::WriteOnly);
@@ -92,12 +103,49 @@ void PinStore::pin(const QString &id, const QString &text, const ClipFormats &fo
     m_pins.prepend(pin);
 }
 
-void PinStore::unpin(const QString &id)
+void PinStore::unpin(const QString &id, bool keepCopy)
 {
+    if (keepCopy) {
+        for (Pin pin : std::as_const(m_pins)) {
+            if (pin.id != id) {
+                continue;
+            }
+            // Re-stamped, because the kept list is ordered by time of unpinning.
+            pin.pinnedAt = QDateTime::currentMSecsSinceEpoch();
+            QByteArray bytes;
+            QDataStream out(&bytes, QIODevice::WriteOnly);
+            out.setVersion(QDataStream::Qt_6_5);
+            out << pin.text << pin.formats << pin.pinnedAt;
+            writePrivate(keptPath(id), bytes);
+            m_kept.prepend(pin);
+            break;
+        }
+    }
     QFile::remove(pinPath(id));
     m_pins.removeIf([&](const Pin &pin) {
         return pin.id == id;
     });
+}
+
+QList<Pin> PinStore::kept() const
+{
+    return m_kept;
+}
+
+void PinStore::forgetKept(const QString &id)
+{
+    QFile::remove(keptPath(id));
+    m_kept.removeIf([&](const Pin &pin) {
+        return pin.id == id;
+    });
+}
+
+void PinStore::clearKept()
+{
+    for (const Pin &pin : std::as_const(m_kept)) {
+        QFile::remove(keptPath(pin.id));
+    }
+    m_kept.clear();
 }
 
 void PinStore::loadHidden()

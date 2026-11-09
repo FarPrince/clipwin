@@ -13,26 +13,37 @@ Item {
     property Scheme cs: Theme.scheme
 
     signal textPicked(string text)
-    signal closeRequested()
+    signal closeRequested
 
     property int currentPage: 0
     property int shownPage: 0
+    property bool jumpingToStart: false
     property Item tipBackgroundItem: null
     property Item tipTextItem: null
 
     readonly property var tabSegments: [
-        {label: qsTr("Clipboard"), icon: Icons.contentPaste},
-        {label: qsTr("Emoji"), icon: Icons.mood},
-        {label: qsTr("Symbols"), icon: Icons.emojiSymbols}
+        {
+            label: qsTr("Clipboard"),
+            icon: Icons.contentPaste
+        },
+        {
+            label: qsTr("Emoji"),
+            icon: Icons.mood
+        },
+        {
+            label: qsTr("Symbols"),
+            icon: Icons.emojiSymbols
+        }
     ]
 
     function prepareToOpen() {
+        Motion.reduced = colors.reducedMotion;
         enter.stop();
         leave.stop();
-        fade.instant = true;
+        jumpingToStart = true;
         currentPage = 0;
         shownPage = 0;
-        fade.instant = false;
+        jumpingToStart = false;
         pagesHolder.opacity = 1;
         fade.lift = 0;
         clipboardPage.reset();
@@ -40,19 +51,19 @@ Item {
         if (emojiLoader.item) {
             emojiLoader.item.reset();
         }
-        card.scale = root.colors.reducedMotion ? 1 : 0.86;
-        card.opacity = root.colors.reducedMotion ? 1 : 0;
+        card.scale = Motion.reduced ? 1 : 0.86;
+        card.opacity = Motion.reduced ? 1 : 0;
     }
 
     function animateOpen() {
         focusCurrentPage();
-        if (!root.colors.reducedMotion) {
+        if (!Motion.reduced) {
             enter.restart();
         }
     }
 
     function animateClose() {
-        if (root.colors.reducedMotion) {
+        if (Motion.reduced) {
             closeRequested();
         } else if (!leave.running) {
             enter.stop();
@@ -83,9 +94,13 @@ Item {
         // Parentless, because a control only adopts items that have no parent.
         // Held in properties so the garbage collector leaves them alone.
         tipBackgroundItem = tipBackground.createObject(null);
-        tipTextItem = tipText.createObject(null, {tip: tip});
+        tipTextItem = tipText.createObject(null, {
+            tip: tip
+        });
         tip.background = tipBackgroundItem;
         tip.contentItem = tipTextItem;
+        tip.enter = tipEnter;
+        tip.exit = tipExit;
         tip.padding = 8;
         tip.width = Qt.binding(() => Math.min(tip.implicitWidth, 300));
     }
@@ -97,8 +112,39 @@ Item {
     }
 
     Component.onCompleted: {
+        Motion.reduced = colors.reducedMotion;
         Theme.iconSource = Qt.resolvedUrl("fonts/MaterialIconsRound-Regular.otf");
         styleToolTips();
+    }
+
+    Transition {
+        id: tipEnter
+        enabled: !Motion.reduced
+        NumberAnimation {
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: Theme.effects
+        }
+        NumberAnimation {
+            property: "scale"
+            from: 0.92
+            to: 1
+            duration: Theme.fastSpatial
+            easing.type: Easing.OutBack
+            easing.overshoot: Theme.fastOvershoot
+        }
+    }
+
+    Transition {
+        id: tipExit
+        enabled: !Motion.reduced
+        NumberAnimation {
+            property: "opacity"
+            from: 1
+            to: 0
+            duration: Theme.fastEffects
+        }
     }
 
     Component {
@@ -139,14 +185,39 @@ Item {
 
     ParallelAnimation {
         id: enter
-        NumberAnimation { target: card; property: "opacity"; from: 0; to: 1; duration: Theme.effects }
-        NumberAnimation { target: card; property: "scale"; from: 0.86; to: 1; duration: Theme.spatial; easing.type: Easing.OutBack; easing.overshoot: Theme.overshoot }
+        NumberAnimation {
+            target: card
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: Theme.effects
+        }
+        NumberAnimation {
+            target: card
+            property: "scale"
+            from: 0.86
+            to: 1
+            duration: Theme.spatial
+            easing.type: Easing.OutBack
+            easing.overshoot: Theme.overshoot
+        }
     }
 
     ParallelAnimation {
         id: leave
-        NumberAnimation { target: card; property: "opacity"; to: 0; duration: Theme.fastEffects }
-        NumberAnimation { target: card; property: "scale"; to: 0.86; duration: Theme.fastEffects; easing.type: Easing.InCubic }
+        NumberAnimation {
+            target: card
+            property: "opacity"
+            to: 0
+            duration: Theme.fastEffects
+        }
+        NumberAnimation {
+            target: card
+            property: "scale"
+            to: 0.86
+            duration: Theme.fastEffects
+            easing.type: Easing.InCubic
+        }
         onFinished: root.closeRequested()
     }
 
@@ -178,7 +249,7 @@ Item {
             target: pagesHolder
             key: String(root.currentPage)
             shown: "0"
-            instant: root.colors.reducedMotion
+            instant: Motion.reduced || root.jumpingToStart
             onSwap: {
                 root.shownPage = root.currentPage;
                 root.focusCurrentPage();
@@ -191,7 +262,9 @@ Item {
             y: tabs.y + tabs.height + 8
             width: parent.width - 24
             height: parent.height - y - 12
-            transform: Translate { y: fade.lift }
+            transform: Translate {
+                y: fade.lift
+            }
 
             ClipboardPage {
                 id: clipboardPage
@@ -211,7 +284,8 @@ Item {
                 // A Loader so that a change in Plasma's private emoji module
                 // can only break this tab.
                 source: Qt.resolvedUrl("EmojiPage.qml")
-                onLoaded: if (root.shownPage === 1) item.focusSearch()
+                onLoaded: if (root.shownPage === 1)
+                    item.focusSearch()
             }
 
             Connections {

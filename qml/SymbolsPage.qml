@@ -8,10 +8,16 @@ Item {
     property Scheme cs: Theme.scheme
     required property QtObject model
     readonly property bool menuOpen: sectionMenu.opened || blockMenu.opened
+    // The short text whose search has run, so the next Enter chooses a result.
+    property string searchedShortText: ""
     signal picked(string glyph)
+
+    onCurrentGlyphChanged: if (!Motion.reduced)
+        glyphPop.restart()
 
     function reset() {
         search.text = "";
+        searchedShortText = "";
         page.model.reset();
         grid.currentIndex = page.model.startRow();
         grid.keyboardActive = false;
@@ -54,11 +60,13 @@ Item {
             cs: page.cs
             placeholderText: qsTr("Search symbols")
             onTextChanged: page.model.setSearch(text)
-            onActiveFocusChanged: if (activeFocus) grid.keyboardActive = false
+            onActiveFocusChanged: if (activeFocus)
+                grid.keyboardActive = false
             onNavigate: key => grid.moveBy(key)
             onSubmitted: {
-                if (text.length > 0 && text.length < 3) {
+                if (text.length > 0 && text.length < 3 && text !== page.searchedShortText) {
                     page.model.runSearch(); // Longer text has already searched.
+                    page.searchedShortText = text;
                 } else {
                     grid.chooseCurrent();
                 }
@@ -153,11 +161,23 @@ Item {
                 color: page.cs.secondaryContainer
 
                 Text {
+                    id: glyphPreview
                     anchors.centerIn: parent
                     text: page.currentGlyph
                     textFormat: Text.PlainText
                     color: page.cs.fgSecondaryContainer
                     font.pixelSize: 30
+
+                    NumberAnimation {
+                        id: glyphPop
+                        target: glyphPreview
+                        property: "scale"
+                        from: 0.7
+                        to: 1
+                        duration: Theme.fastSpatial
+                        easing.type: Easing.OutBack
+                        easing.overshoot: Theme.fastOvershoot
+                    }
                 }
             }
         }

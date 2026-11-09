@@ -1,29 +1,19 @@
 #include "pasteinjector.h"
 
-#include <QDBusConnection>
-#include <QDBusInterface>
-#include <QDBusMessage>
-#include <QDBusObjectPath>
-#include <QDBusPendingCall>
-#include <QDir>
-#include <QFile>
-#include <QSaveFile>
-#include <QStandardPaths>
-#include <QTimer>
+#include "fake-input-client-protocol.h"
 
-#include <QDebug>
+#include <QDBusInterface>
+#include <QGuiApplication>
+#include <QTimer>
+#include <QtGui/qguiapplication_platform.h>
+
+#include <cstring>
+
+#include <wayland-client.h>
 
 namespace
 {
-const QString Portal = QStringLiteral("org.freedesktop.portal.Desktop");
-const QString PortalPath = QStringLiteral("/org/freedesktop/portal/desktop");
-const QString RemoteDesktop = QStringLiteral("org.freedesktop.portal.RemoteDesktop");
-const QString RequestInterface = QStringLiteral("org.freedesktop.portal.Request");
-const QString SessionInterface = QStringLiteral("org.freedesktop.portal.Session");
-
-constexpr uint DeviceKeyboard = 1;
-constexpr uint PersistUntilRevoked = 2;
-constexpr uint ResponseCancelled = 1;
+constexpr uint32_t KeysymVersion = 6; // First version with keyboard_keysym.
 
 // Keysyms rather than keycodes, so V is V on non-QWERTY layouts.
 constexpr int KeyControl = 0xffe3;
@@ -34,32 +24,19 @@ constexpr int KeyGapMs = 15;
 constexpr int KeyHoldMs = 40;
 constexpr int SafetyReleaseMs = 100;
 
-QString stateDir()
+void onGlobal(void *data, wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
 {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + QStringLiteral("/clipwin");
-}
-
-QString tokenFile()
-{
-    return stateDir() + QStringLiteral("/restore-token");
-}
-
-QString deniedFile()
-{
-    return stateDir() + QStringLiteral("/denied");
-}
-
-void writeState(const QString &path, const QByteArray &bytes)
-{
-    QDir().mkpath(stateDir());
-    QSaveFile file(path);
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(bytes);
-        if (file.commit()) {
-            QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
-        }
+    if (version >= KeysymVersion && std::strcmp(interface, org_kde_kwin_fake_input_interface.name) == 0) {
+        *static_cast<org_kde_kwin_fake_input **>(data) =
+            static_cast<org_kde_kwin_fake_input *>(wl_registry_bind(registry, name, &org_kde_kwin_fake_input_interface, KeysymVersion));
     }
 }
+
+void onGlobalRemove(void *, wl_registry *, uint32_t)
+{
+}
+
+const wl_registry_listener RegistryListener = {onGlobal, onGlobalRemove};
 }
 
 PasteInjector::PasteInjector(QObject *parent)
@@ -67,119 +44,49 @@ PasteInjector::PasteInjector(QObject *parent)
 {
 }
 
-void PasteInjector::resetPermission()
+PasteInjector::~PasteInjector()
 {
-    QFile::remove(tokenFile());
-    QFile::remove(deniedFile());
-}
-
-void PasteInjector::start()
-{
-    if (QFile::exists(deniedFile())) {
-        m_stage = Stage::Denied; // Don't nag at every login; see --reset-paste-permission.
-        return;
-    }
-    QFile token(tokenFile());
-    if (token.open(QIODevice::ReadOnly)) {
-        m_restoreToken = QString::fromUtf8(token.readAll()).trimmed();
-    }
-
-    QVariantMap options;
-    options.insert(QStringLiteral("session_handle_token"), QStringLiteral("clipwin%1").arg(++m_tokenCounter));
-    request(Stage::CreateSession, QStringLiteral("CreateSession"), {}, options);
-}
-
-void PasteInjector::request(Stage stage, const QString &method, const QVariantList &args, QVariantMap options)
-{
-    auto bus = QDBusConnection::sessionBus();
-    const QString handle = QStringLiteral("clipwinreq%1").arg(++m_tokenCounter);
-    options.insert(QStringLiteral("handle_token"), handle);
-
-    // The Response signal can fire as soon as the call lands, so subscribe to
-    // the path the portal will use before making the call.
-    QString sender = bus.baseService().mid(1);
-    sender.replace(QLatin1Char('.'), QLatin1Char('_'));
-    disconnectResponse();
-    m_requestPath = PortalPath + QStringLiteral("/request/") + sender + QLatin1Char('/') + handle;
-    bus.connect(Portal, m_requestPath, RequestInterface, QStringLiteral("Response"), this, SLOT(onResponse(uint, QVariantMap)));
-
-    QDBusMessage call = QDBusMessage::createMethodCall(Portal, PortalPath, RemoteDesktop, method);
-    call.setArguments(QVariantList(args) << options);
-    m_stage = stage;
-    bus.asyncCall(call);
-}
-
-void PasteInjector::disconnectResponse()
-{
-    if (!m_requestPath.isEmpty()) {
-        QDBusConnection::sessionBus().disconnect(Portal, m_requestPath, RequestInterface, QStringLiteral("Response"), this, SLOT(onResponse(uint, QVariantMap)));
-        m_requestPath.clear();
+    if (m_input) {
+        org_kde_kwin_fake_input_destroy(m_input);
     }
 }
 
-void PasteInjector::onResponse(uint code, const QVariantMap &results)
+bool PasteInjector::start()
 {
-    if (code != 0) {
-        qWarning() << "Portal refused paste permission at stage" << int(m_stage) << "code" << code;
-        const bool cancelledDialog = m_stage == Stage::Start && code == ResponseCancelled;
-        m_stage = Stage::Denied;
-        if (cancelledDialog) {
-            writeState(deniedFile(), {});
-        }
-        return;
+    const auto *wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+    wl_display *display = wayland ? wayland->display() : nullptr;
+    if (!display) {
+        return false;
     }
 
-    switch (m_stage) {
-    case Stage::CreateSession: {
-        m_session = results.value(QStringLiteral("session_handle")).toString();
-        QDBusConnection::sessionBus().connect(Portal, m_session, SessionInterface, QStringLiteral("Closed"), this, SLOT(onSessionClosed()));
-        QVariantMap options;
-        options.insert(QStringLiteral("types"), DeviceKeyboard);
-        options.insert(QStringLiteral("persist_mode"), PersistUntilRevoked);
-        if (!m_restoreToken.isEmpty()) {
-            options.insert(QStringLiteral("restore_token"), m_restoreToken);
-        }
-        request(Stage::SelectDevices, QStringLiteral("SelectDevices"), {QVariant::fromValue(QDBusObjectPath(m_session))}, options);
-        break;
-    }
-    case Stage::SelectDevices:
-        request(Stage::Start, QStringLiteral("Start"), {QVariant::fromValue(QDBusObjectPath(m_session)), QString()}, {});
-        break;
-    case Stage::Start: {
-        disconnectResponse();
-        const QString token = results.value(QStringLiteral("restore_token")).toString();
-        if (!token.isEmpty()) { // Tokens are single-use; each session issues the next.
-            m_restoreToken = token;
-            writeState(tokenFile(), token.toUtf8());
-        }
-        const uint devices = results.value(QStringLiteral("devices")).toUInt();
-        m_stage = (devices & DeviceKeyboard) ? Stage::Ready : Stage::Denied;
-        break;
-    }
-    default:
-        break;
-    }
-}
+    // A private queue, so waiting for the reply can't dispatch Qt's events here.
+    wl_event_queue *queue = wl_display_create_queue(display);
+    auto *wrapper = static_cast<wl_display *>(wl_proxy_create_wrapper(display));
+    wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(wrapper), queue);
+    wl_registry *registry = wl_display_get_registry(wrapper);
+    wl_registry_add_listener(registry, &RegistryListener, &m_input);
+    wl_display_roundtrip_queue(display, queue);
+    wl_registry_destroy(registry);
+    wl_proxy_wrapper_destroy(wrapper);
 
-void PasteInjector::onSessionClosed()
-{
-    m_session.clear();
-    if (m_stage != Stage::Denied) {
-        m_stage = Stage::Idle;
-        start();
+    if (m_input) {
+        wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(m_input), nullptr);
+        org_kde_kwin_fake_input_authenticate(m_input, "ClipWin", "Paste the entry picked from the clipboard popup");
+        wl_display_flush(display);
     }
+    wl_event_queue_destroy(queue);
+    return m_input;
 }
 
 void PasteInjector::sendKey(int keysym, bool pressed)
 {
-    QDBusMessage call = QDBusMessage::createMethodCall(Portal, PortalPath, RemoteDesktop, QStringLiteral("NotifyKeyboardKeysym"));
-    call << QVariant::fromValue(QDBusObjectPath(m_session)) << QVariantMap() << keysym << uint(pressed ? 1 : 0);
-    QDBusConnection::sessionBus().asyncCall(call);
+    org_kde_kwin_fake_input_keyboard_keysym(m_input, keysym, pressed ? 1 : 0);
+    wl_display_flush(qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()->display());
 }
 
 void PasteInjector::paste(bool terminal)
 {
-    if (m_stage != Stage::Ready) {
+    if (!m_input) {
         notifyCopiedOnly();
         return;
     }
@@ -190,9 +97,7 @@ void PasteInjector::paste(bool terminal)
     const auto send = [&](int gap, int keysym, bool pressed) {
         at += gap;
         QTimer::singleShot(at, this, [this, keysym, pressed] {
-            if (m_stage == Stage::Ready) {
-                sendKey(keysym, pressed);
-            }
+            sendKey(keysym, pressed);
         });
     };
     send(0, KeyControl, true);
@@ -219,8 +124,17 @@ void PasteInjector::notifyCopiedOnly()
         return;
     }
     m_notified = true;
-    QDBusInterface notifications(QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("/org/freedesktop/Notifications"), QStringLiteral("org.freedesktop.Notifications"));
-    notifications.call(QDBus::NoBlock, QStringLiteral("Notify"), QStringLiteral("ClipWin"), uint(0), QStringLiteral("klipper"),
-                       tr("Copied"), tr("Automatic paste isn't allowed, so press Ctrl+V to paste. Run clipwin --reset-paste-permission to be asked again."),
-                       QStringList(), QVariantMap(), 6000);
+    QDBusInterface notifications(QStringLiteral("org.freedesktop.Notifications"),
+                                 QStringLiteral("/org/freedesktop/Notifications"),
+                                 QStringLiteral("org.freedesktop.Notifications"));
+    notifications.call(QDBus::NoBlock,
+                       QStringLiteral("Notify"),
+                       QStringLiteral("ClipWin"),
+                       uint(0),
+                       QStringLiteral("klipper"),
+                       tr("Copied"),
+                       tr("KWin didn't allow automatic paste, so press Ctrl+V to paste."),
+                       QStringList(),
+                       QVariantMap(),
+                       6000);
 }

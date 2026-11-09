@@ -31,31 +31,42 @@ GridView {
 
     function moveBy(key) {
         switch (key) {
-        case Qt.Key_Left: moveCurrentIndexLeft(); break;
-        case Qt.Key_Right: moveCurrentIndexRight(); break;
-        case Qt.Key_Up: moveCurrentIndexUp(); break;
-        case Qt.Key_Down: moveCurrentIndexDown(); break;
+        case Qt.Key_Left:
+            moveCurrentIndexLeft();
+            break;
+        case Qt.Key_Right:
+            moveCurrentIndexRight();
+            break;
+        case Qt.Key_Up:
+            moveCurrentIndexUp();
+            break;
+        case Qt.Key_Down:
+            moveCurrentIndexDown();
+            break;
         }
     }
 
     clip: true
+    cacheBuffer: 160
+    readonly property bool scrolling: wheel.active || moving || bar.pressed
     cellWidth: Math.floor(width / 8)
     cellHeight: cellWidth
     keyNavigationEnabled: false
     highlight: Item {}
-    highlightMoveDuration: 0
+    highlightMoveDuration: Motion.reduced ? 0 : Theme.fastEffects
     boundsBehavior: Flickable.StopAtBounds
 
     WheelScroll {
+        id: wheel
         view: grid
     }
     ScrollBar.vertical: ThinScrollBar {
+        id: bar
         cs: grid.cs
     }
 
     Keys.onPressed: event => {
-        const textEntry = event.text.length > 0 && event.text.charCodeAt(0) >= 32
-            && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier));
+        const textEntry = event.text.length > 0 && event.text.charCodeAt(0) >= 32 && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier));
         switch (event.key) {
         case Qt.Key_Left:
         case Qt.Key_Right:
@@ -84,6 +95,8 @@ GridView {
     }
 
     delegate: GridCell {
+        id: cell
+
         required property int index
         required property string display
         required property string toolTip
@@ -95,5 +108,19 @@ GridView {
         tip: toolTip
         selected: GridView.isCurrentItem
         onTapped: grid.tap(index, display, toolTip)
+
+        Component.onCompleted: if (grid.scrolling && !Motion.reduced)
+            appear.start()
+
+        // Rows made ahead of the view finish this unseen, so it only shows when scrolling outruns them.
+        NumberAnimation {
+            id: appear
+            target: cell
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: Theme.effects
+            easing.type: Easing.OutCubic
+        }
     }
 }

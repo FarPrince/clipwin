@@ -30,6 +30,7 @@ Item {
         category = defaultCategory();
         grid.currentIndex = 0;
         grid.keyboardActive = false;
+        grid.positionViewAtBeginning();
         categories.positionViewAtBeginning();
     }
 
@@ -40,27 +41,45 @@ Item {
 
     function iconFor(name) {
         switch (name.trim()) {
-        case "Activities": return Icons.emojiEvents;
-        case "Animals and Nature": return Icons.emojiNature;
-        case "Flags": return Icons.emojiFlags;
-        case "Food and Drink": return Icons.emojiFood;
-        case "Objects": return Icons.emojiObjects;
-        case "People and Body": return Icons.emojiPeople;
-        case "Smileys and Emotion": return Icons.emojiEmotions;
-        case "Symbols": return Icons.emojiSymbols;
-        case "Travel and Places": return Icons.emojiTransportation;
-        default: return Icons.apps;
+        case "Activities":
+            return Icons.emojiEvents;
+        case "Animals and Nature":
+            return Icons.emojiNature;
+        case "Flags":
+            return Icons.emojiFlags;
+        case "Food and Drink":
+            return Icons.emojiFood;
+        case "Objects":
+            return Icons.emojiObjects;
+        case "People and Body":
+            return Icons.emojiPeople;
+        case "Smileys and Emotion":
+            return Icons.emojiEmotions;
+        case "Symbols":
+            return Icons.emojiSymbols;
+        case "Travel and Places":
+            return Icons.emojiTransportation;
+        default:
+            return Icons.apps;
         }
     }
 
     readonly property var tabs: [
-        {key: recentCategory, label: qsTr("Recent"), icon: Icons.history},
-        {key: allCategory, label: qsTr("All"), icon: Icons.apps}
+        {
+            key: recentCategory,
+            label: qsTr("Recent"),
+            icon: Icons.history
+        },
+        {
+            key: allCategory,
+            label: qsTr("All"),
+            icon: Icons.apps
+        }
     ].concat(Array.from(emojiModel.categories).map(name => ({
-        key: name,
-        label: name.trim(),
-        icon: iconFor(name)
-    })))
+                key: name,
+                label: name.trim(),
+                icon: iconFor(name)
+            })))
 
     Settings {
         id: settings
@@ -91,7 +110,6 @@ Item {
 
     Column {
         anchors.fill: parent
-        spacing: 8
 
         SearchPill {
             id: searchField
@@ -100,43 +118,63 @@ Item {
             cs: page.cs
             placeholderText: qsTr("Search emoji")
             onTextChanged: grid.currentIndex = 0
-            onActiveFocusChanged: if (activeFocus) grid.keyboardActive = false
+            onActiveFocusChanged: if (activeFocus)
+                grid.keyboardActive = false
             onNavigate: key => grid.moveBy(key)
             onSubmitted: grid.chooseCurrent()
         }
 
-        // Scrolls sideways, because eleven categories at Material's 40 px
-        // target are wider than the popup.
-        ListView {
-            id: categories
-            objectName: "emojiCategories"
-            width: parent.width
-            height: 40
-            visible: searchField.text.length === 0
-            orientation: ListView.Horizontal
-            clip: true
-            model: page.tabs
-            boundsBehavior: Flickable.StopAtBounds
-
-            WheelScroll {
-                view: categories
-                horizontal: true
+        // Holds the gaps too, so searching folds the row away smoothly.
+        Item {
+            id: categoryRow
+            property real shown: searchField.text.length === 0 ? 1 : 0
+            Behavior on shown {
+                enabled: !Motion.reduced
+                NumberAnimation {
+                    duration: Theme.effects
+                    easing.type: Easing.OutCubic
+                }
             }
+            width: parent.width
+            height: 8 + 48 * shown
+            clip: true
 
-            delegate: IconButton {
-                required property var modelData
-                required property int index
+            // Scrolls sideways, because eleven categories at Material's 40 px
+            // target are wider than the popup.
+            ListView {
+                id: categories
+                objectName: "emojiCategories"
+                y: 8
+                width: parent.width
+                height: 40
+                opacity: categoryRow.shown
+                visible: categoryRow.shown > 0
+                orientation: ListView.Horizontal
+                clip: true
+                model: page.tabs
+                boundsBehavior: Flickable.StopAtBounds
 
-                cs: page.cs
-                icon: modelData.icon
-                iconSize: 20
-                toggled: page.category === modelData.key
-                tip: modelData.label
-                onClicked: {
-                    page.category = modelData.key;
-                    grid.currentIndex = 0;
-                    grid.keyboardActive = false;
-                    categories.positionViewAtIndex(index, ListView.Contain);
+                WheelScroll {
+                    view: categories
+                    horizontal: true
+                }
+
+                delegate: IconButton {
+                    required property var modelData
+                    required property int index
+
+                    cs: page.cs
+                    icon: modelData.icon
+                    iconSize: 20
+                    toggled: page.category === modelData.key
+                    tip: modelData.label
+                    onClicked: {
+                        page.category = modelData.key;
+                        grid.currentIndex = 0;
+                        grid.keyboardActive = false;
+                        grid.positionViewAtBeginning();
+                        categories.positionViewAtIndex(index, ListView.Contain);
+                    }
                 }
             }
         }
@@ -145,23 +183,24 @@ Item {
             id: grid
             objectName: "grid"
             width: parent.width
-            height: parent.height - y - tones.height - parent.spacing
+            height: parent.height - y - tones.height - 8
             cs: page.cs
             searchField: searchField
-            model: searchField.text.length > 0 ? bySearch
-                 : page.category === page.recentCategory ? recent
-                 : page.category === page.allCategory ? emojiModel
-                 : byCategory
+            model: searchField.text.length > 0 ? bySearch : page.category === page.recentCategory ? recent : page.category === page.allCategory ? emojiModel : byCategory
             onChosen: (glyph, description) => page.choose(glyph, description)
 
             Text {
                 anchors.centerIn: parent
                 visible: grid.count === 0
-                text: page.category === page.recentCategory && searchField.text.length === 0
-                    ? qsTr("No recent emoji yet") : qsTr("No emoji found")
+                text: page.category === page.recentCategory && searchField.text.length === 0 ? qsTr("No recent emoji yet") : qsTr("No emoji found")
                 color: page.cs.fgSurfaceVariant
                 font.pixelSize: Theme.body
             }
+        }
+
+        Item {
+            width: 1
+            height: 8
         }
 
         Row {
@@ -171,12 +210,30 @@ Item {
 
             Repeater {
                 model: [
-                    {tone: SkinTone.Neutral, swatch: "👋"},
-                    {tone: SkinTone.Light, swatch: "👋🏻"},
-                    {tone: SkinTone.MediumLight, swatch: "👋🏼"},
-                    {tone: SkinTone.Medium, swatch: "👋🏽"},
-                    {tone: SkinTone.MediumDark, swatch: "👋🏾"},
-                    {tone: SkinTone.Dark, swatch: "👋🏿"}
+                    {
+                        tone: SkinTone.Neutral,
+                        swatch: "👋"
+                    },
+                    {
+                        tone: SkinTone.Light,
+                        swatch: "👋🏻"
+                    },
+                    {
+                        tone: SkinTone.MediumLight,
+                        swatch: "👋🏼"
+                    },
+                    {
+                        tone: SkinTone.Medium,
+                        swatch: "👋🏽"
+                    },
+                    {
+                        tone: SkinTone.MediumDark,
+                        swatch: "👋🏾"
+                    },
+                    {
+                        tone: SkinTone.Dark,
+                        swatch: "👋🏿"
+                    }
                 ]
 
                 GridCell {

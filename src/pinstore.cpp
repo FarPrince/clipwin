@@ -27,16 +27,26 @@ void writePrivate(const QString &path, const QByteArray &bytes)
         }
     }
 }
+
+void writeEntry(const QString &path, const Pin &pin)
+{
+    QByteArray bytes;
+    QDataStream out(&bytes, QIODevice::WriteOnly);
+    out.setVersion(QDataStream::Qt_6_5);
+    out << pin.text << pin.formats << pin.pinnedAt;
+    writePrivate(path, bytes);
+}
 }
 
 PinStore::PinStore()
     : m_dir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/clipwin"))
 {
-    QDir().mkpath(m_dir + QStringLiteral("/pins"));
+    QDir().mkpath(m_dir);
     QFile::setPermissions(m_dir, PrivateDir);
-    QFile::setPermissions(m_dir + QStringLiteral("/pins"), PrivateDir);
-    QDir().mkpath(m_dir + QStringLiteral("/kept"));
-    QFile::setPermissions(m_dir + QStringLiteral("/kept"), PrivateDir);
+    for (const QString &subdirectory : {QStringLiteral("/pins"), QStringLiteral("/kept")}) {
+        QDir().mkpath(m_dir + subdirectory);
+        QFile::setPermissions(m_dir + subdirectory, PrivateDir);
+    }
     m_pins = loadEntries(QStringLiteral("pins"));
     m_kept = loadEntries(QStringLiteral("kept"));
     loadHidden();
@@ -94,12 +104,8 @@ void PinStore::pin(const QString &id, const QString &text, const ClipFormats &fo
         return;
     }
     forgetKept(id);
-    Pin pin{id, text, formats, QDateTime::currentMSecsSinceEpoch()};
-    QByteArray bytes;
-    QDataStream out(&bytes, QIODevice::WriteOnly);
-    out.setVersion(QDataStream::Qt_6_5);
-    out << pin.text << pin.formats << pin.pinnedAt;
-    writePrivate(pinPath(id), bytes);
+    const Pin pin{id, text, formats, QDateTime::currentMSecsSinceEpoch()};
+    writeEntry(pinPath(id), pin);
     m_pins.prepend(pin);
 }
 
@@ -112,11 +118,7 @@ void PinStore::unpin(const QString &id, bool keepCopy)
             }
             // Re-stamped, because the kept list is ordered by time of unpinning.
             pin.pinnedAt = QDateTime::currentMSecsSinceEpoch();
-            QByteArray bytes;
-            QDataStream out(&bytes, QIODevice::WriteOnly);
-            out.setVersion(QDataStream::Qt_6_5);
-            out << pin.text << pin.formats << pin.pinnedAt;
-            writePrivate(keptPath(id), bytes);
+            writeEntry(keptPath(id), pin);
             m_kept.prepend(pin);
             break;
         }

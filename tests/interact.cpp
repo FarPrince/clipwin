@@ -83,7 +83,8 @@ void writeFixture()
     db.setDatabaseName(klipperBase() + QStringLiteral("/history3.sqlite"));
     db.open();
     QSqlQuery query(db);
-    query.exec(QStringLiteral("CREATE TABLE main(uuid CHAR(40) PRIMARY KEY, added_time REAL, last_used_time REAL, mimetypes TEXT, text NTEXT, starred BOOLEAN)"));
+    query.exec(
+        QStringLiteral("CREATE TABLE main(uuid CHAR(40) PRIMARY KEY, added_time REAL, last_used_time REAL, mimetypes TEXT, text NTEXT, starred BOOLEAN)"));
     query.exec(QStringLiteral("CREATE TABLE aux(uuid CHAR(40), mimetype TEXT, data_uuid CHAR(40), PRIMARY KEY(uuid, mimetype))"));
     query.exec(QStringLiteral("CREATE TABLE version(db_version INT)"));
     query.exec(QStringLiteral("INSERT INTO version VALUES(3)"));
@@ -303,9 +304,16 @@ void testClipboard(Driver &d)
     check(single && single->height() == 48, "a one-line entry is compact");
     QQuickItem *wide = firstEntry(4);
     QQuickItem *thumb = wide ? d.find("thumbnail", wide) : nullptr;
-    check(thumb && thumb->width() <= 228 && thumb->height() <= 100 && qAbs(thumb->width() / thumb->height() - 3.0) < 0.05, "a large image is fitted and keeps its shape");
+    check(thumb && thumb->width() <= 228 && thumb->height() <= 100 && qAbs(thumb->width() / thumb->height() - 3.0) < 0.05,
+          "a large image is fitted and keeps its shape");
     QQuickItem *decoded = thumb ? d.find("decodedImage", thumb) : nullptr;
-    check(decoded && QTest::qWaitFor([&] { return decoded->property("status").toInt() == 1; }, 2000), "the thumbnail decodes");
+    check(decoded
+              && QTest::qWaitFor(
+                  [&] {
+                      return decoded->property("status").toInt() == 1;
+                  },
+                  2000),
+          "the thumbnail decodes");
 
     // Late image: the newest row has no aux entry until now.
     QQuickItem *late = firstEntry(0);
@@ -313,7 +321,12 @@ void testClipboard(Driver &d)
     d.key(Qt::Key_Down);
     d.key(Qt::Key_Down);
     attachLateImage();
-    check(QTest::qWaitFor([&] { return !firstEntry(0)->property("imageUrl").toString().isEmpty(); }, 3000), "the thumbnail appears once Klipper attaches the image");
+    check(QTest::qWaitFor(
+              [&] {
+                  return !firstEntry(0)->property("imageUrl").toString().isEmpty();
+              },
+              3000),
+          "the thumbnail appears once Klipper attaches the image");
     check(intOf(list, "currentIndex") == 2, "the selection survives the late image");
     check(intOf(list, "count") == 26, "the late image updates in place");
 
@@ -331,14 +344,41 @@ void testClipboard(Driver &d)
     check(d.pins.pins().isEmpty(), "unpin removes it");
     check(intOf(list, "count") == 25 && d.pins.kept().isEmpty(), "unpinning something still in Klipper leaves one copy");
 
+    list->setProperty("contentY", 120);
+    QTest::qWait(60);
+    d.clickItem(d.find("pinButton", firstEntry(5)));
+    QTest::qWait(500);
+    check(d.pins.pins().size() == 1 && qAbs(list->property("contentY").toReal() - 120) < 2, "pinning keeps the scroll position");
+    QMetaObject::invokeMethod(list->property("model").value<QObject *>(), "togglePin", Q_ARG(int, 0));
+    QTest::qWait(500);
+    check(d.pins.pins().isEmpty() && intOf(list, "count") == 25, "unpinning puts the entry back");
+    list->setProperty("contentY", 0);
+    QTest::qWait(60);
+
+    const int unfiltered = intOf(list, "count");
+    list->setProperty("contentY", 120);
+    QTest::qWait(60);
     d.key(Qt::Key_F);
     d.key(Qt::Key_I);
     d.key(Qt::Key_R);
     QTest::qWait(60);
     check(intOf(list, "count") == 1, "typing filters the history");
+    check(firstEntry(0)->opacity() == 1 && firstEntry(0)->scale() == 1, "filter results appear without row animations");
+    check(qAbs(list->property("contentY").toReal()) < 1, "filter results start at the top");
     d.key(Qt::Key_Backspace);
     d.key(Qt::Key_Backspace);
     d.key(Qt::Key_Backspace);
+    check(intOf(list, "count") == unfiltered, "clearing the search lists everything again");
+
+    d.spy.clear();
+    d.key(Qt::Key_F);
+    d.key(Qt::Key_I);
+    d.key(Qt::Key_R);
+    d.key(Qt::Key_Return);
+    QTest::qWait(60);
+    check(d.spy.size() == 1 && d.spy.at(0).at(0).toString().contains(QLatin1String("fir"), Qt::CaseInsensitive),
+          "Enter after typing picks from the new results");
+    d.open();
 
     QTest::qWait(60);
     QMetaObject::invokeMethod(list, "positionViewAtBeginning");
@@ -351,6 +391,41 @@ void testClipboard(Driver &d)
     const qreal moved = list->property("contentY").toReal() - before;
     qInfo("one wheel notch moved %.1f px", moved);
     check(qAbs(moved - 60) < 1, "one wheel notch scrolls Plasma's fixed step");
+
+    QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+    QTest::qWait(50);
+    const qreal beforeMouse = list->property("contentY").toReal();
+    QWheelEvent waylandWheel(centre, QPointF(centre), QPoint(0, -15), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(&d.window, &waylandWheel);
+    QTest::qWait(300);
+    check(qAbs(list->property("contentY").toReal() - beforeMouse - 60) < 1, "a mouse wheel's pixel deltas don't bypass the step");
+
+    QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+    QTest::qWait(50);
+    for (int i = 0; i < 10; ++i) {
+        QWheelEvent notch(centre, QPointF(centre), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&d.window, &notch);
+    }
+    bool sawFade = false;
+    QQuickItem *rows = list->property("contentItem").value<QQuickItem *>();
+    for (int i = 0; i < 40 && !sawFade; ++i) {
+        QTest::qWait(8);
+        const auto children = rows->childItems();
+        sawFade = std::any_of(children.begin(), children.end(), [](QQuickItem *row) {
+            return row->objectName() == QLatin1String("entry") && row->opacity() < 1;
+        });
+    }
+    check(sawFade, "entries fade in when scrolling quickly");
+    QTest::qWait(400);
+    const auto settled = rows->childItems();
+    check(std::all_of(settled.begin(),
+                      settled.end(),
+                      [](QQuickItem *row) {
+                          return row->objectName() != QLatin1String("entry") || row->opacity() == 1;
+                      }),
+          "every entry finishes fading in");
+    QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+    QTest::qWait(50);
 }
 
 void testGrid(Driver &d, QQuickItem *grid, QQuickItem *search, const char *what)
@@ -412,6 +487,18 @@ void testSymbols(Driver &d)
     }
     QTest::qWait(100);
     check(model->property("sectionIndex").toInt() == 0, "clearing search returns to All");
+
+    d.spy.clear();
+    d.key(Qt::Key_P);
+    d.key(Qt::Key_I);
+    d.key(Qt::Key_Return);
+    QTest::qWait(150);
+    check(d.spy.isEmpty() && d.window.isVisible(), "Enter runs a short search");
+    d.key(Qt::Key_Return);
+    QTest::qWait(60);
+    check(d.spy.size() == 1, "the next Enter chooses a result");
+    d.open();
+    d.gotoTab(2);
 
     QQuickItem *menu = d.find("sectionMenu");
     d.clickItem(menu);

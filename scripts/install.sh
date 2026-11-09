@@ -9,6 +9,8 @@ prefix="$HOME/.local"
 cmake -S "$root" -B "$root/build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX="$prefix"
 cmake --build "$root/build"
 cmake --install "$root/build"
+# KWin reads the paste permission from the desktop file through this cache.
+kbuildsycoca6 >/dev/null 2>&1 || true
 # Stop the old copy so the next shortcut press starts the new build.
 pkill -x clipwin || true
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QHash>
 #include <QStringList>
 
 #include <memory>
@@ -68,6 +69,7 @@ private:
     QComboBox *m_section = nullptr;
     QComboBox *m_block = nullptr;
     QList<Row> m_rows;
+    mutable QHash<char32_t, QString> m_names; // Parsed from HTML, and every visible cell asks.
     int m_revision = 0;
     int m_savedSection = 0;
     int m_savedBlock = 0;

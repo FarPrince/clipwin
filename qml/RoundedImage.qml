@@ -22,6 +22,12 @@ Item {
     ShaderEffect {
         anchors.fill: parent
         visible: image.status === Image.Ready
+        opacity: 0
+        NumberAnimation on opacity {
+            running: image.status === Image.Ready
+            to: 1
+            duration: Motion.reduced ? 0 : Theme.effects
+        }
         property variant source: image
         property size size: Qt.size(width, height)
         property real radius: picture.radius

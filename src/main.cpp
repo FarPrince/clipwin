@@ -6,6 +6,8 @@
 #include <QApplication>
 #include <QDBusConnection>
 
+#include <cstdio>
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
@@ -15,9 +17,11 @@ int main(int argc, char **argv)
     // after a paste, and stays warm so the popup opens instantly.
     app.setQuitOnLastWindowClosed(false);
 
-    if (app.arguments().contains(QStringLiteral("--reset-paste-permission"))) {
-        PasteInjector::resetPermission();
-        return 0;
+    if (app.arguments().contains(QStringLiteral("--check-paste"))) {
+        PasteInjector injector;
+        const bool allowed = injector.start();
+        puts(allowed ? "KWin allows automatic paste." : "KWin does not allow automatic paste.");
+        return allowed ? 0 : 1;
     }
 
     auto bus = QDBusConnection::sessionBus();

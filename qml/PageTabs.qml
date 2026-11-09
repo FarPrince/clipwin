@@ -28,7 +28,14 @@ Row {
             readonly property bool isFirst: index === 0
             readonly property bool isLast: index === group.segments.length - 1
             property real t: isOn ? 1 : 0
-            Behavior on t { NumberAnimation { duration: Theme.fastSpatial; easing.type: Easing.OutBack; easing.overshoot: Theme.fastOvershoot } }
+            Behavior on t {
+                enabled: !Motion.reduced
+                NumberAnimation {
+                    duration: Theme.fastSpatial
+                    easing.type: Easing.OutBack
+                    easing.overshoot: Theme.fastOvershoot
+                }
+            }
             readonly property real outer: height / 2
             readonly property real inner: Math.max(0, Math.min(outer, Theme.sm + (outer - Theme.sm) * t))
             readonly property real amount: Math.max(0, Math.min(1, t))
@@ -53,7 +60,12 @@ Row {
                     bottomRightRadius: parent.bottomRightRadius
                     color: segment.fg
                     opacity: area.pressed ? 0.12 : area.containsMouse ? 0.08 : 0
-                    Behavior on opacity { NumberAnimation { duration: Theme.fastEffects } }
+                    Behavior on opacity {
+                        enabled: !Motion.reduced
+                        NumberAnimation {
+                            duration: Theme.fastEffects
+                        }
+                    }
                 }
             }
 

@@ -39,14 +39,29 @@ constexpr int DeactivateGraceMs = 60;
 // Matched against each dot-separated part of the window class, lowercased, so
 // "org.kde.konsole" matches "konsole" and "footage-editor" does not match "foot".
 const QStringList DefaultTerminalClasses = {
-    QStringLiteral("konsole"),       QStringLiteral("yakuake"),        QStringLiteral("alacritty"),
-    QStringLiteral("kitty"),         QStringLiteral("foot"),           QStringLiteral("footclient"),
-    QStringLiteral("wezterm"),       QStringLiteral("wezterm-gui"),    QStringLiteral("ghostty"),
-    QStringLiteral("gnome-terminal"), QStringLiteral("gnome-terminal-server"), QStringLiteral("terminal"),
-    QStringLiteral("console"),       QStringLiteral("kgx"),            QStringLiteral("ptyxis"),
-    QStringLiteral("xfce4-terminal"), QStringLiteral("tilix"),         QStringLiteral("terminator"),
-    QStringLiteral("rio"),           QStringLiteral("warp"),           QStringLiteral("tabby"),
-    QStringLiteral("contour"),       QStringLiteral("cool-retro-term"),
+    QStringLiteral("konsole"),
+    QStringLiteral("yakuake"),
+    QStringLiteral("alacritty"),
+    QStringLiteral("kitty"),
+    QStringLiteral("foot"),
+    QStringLiteral("footclient"),
+    QStringLiteral("wezterm"),
+    QStringLiteral("wezterm-gui"),
+    QStringLiteral("ghostty"),
+    QStringLiteral("gnome-terminal"),
+    QStringLiteral("gnome-terminal-server"),
+    QStringLiteral("terminal"),
+    QStringLiteral("console"),
+    QStringLiteral("kgx"),
+    QStringLiteral("ptyxis"),
+    QStringLiteral("xfce4-terminal"),
+    QStringLiteral("tilix"),
+    QStringLiteral("terminator"),
+    QStringLiteral("rio"),
+    QStringLiteral("warp"),
+    QStringLiteral("tabby"),
+    QStringLiteral("contour"),
+    QStringLiteral("cool-retro-term"),
 };
 }
 
@@ -127,7 +142,6 @@ void PopupWindow::Show(int x, int y, const QString &activeWindowClass)
         return;
     }
     m_activeClass = activeWindowClass;
-    m_store->reload();
     m_clipboard->prepareToOpen();
     QMetaObject::invokeMethod(rootObject(), "prepareToOpen");
     place(x, y);

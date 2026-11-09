@@ -6,3 +6,4 @@ Exec=@CLIP_BIN@
 Icon=klipper
 NoDisplay=true
 X-KDE-StartupNotify=false
+X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input

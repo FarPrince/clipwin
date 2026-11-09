@@ -1,39 +1,28 @@
 #pragma once
 
 #include <QObject>
-#include <QString>
-#include <QVariantMap>
 
-/// Sends the paste keystroke through the RemoteDesktop portal, which is the
-/// supported route for synthetic input on Wayland. KDE asks permission once.
+struct org_kde_kwin_fake_input;
+
+/// Sends the paste keystroke through KWin's fake-input interface. KWin only
+/// offers it to programs whose desktop file asks for it, and unlike the
+/// RemoteDesktop portal it keeps no "Remote Control" indicator in the tray.
 class PasteInjector : public QObject
 {
     Q_OBJECT
 
 public:
     explicit PasteInjector(QObject *parent = nullptr);
+    ~PasteInjector() override;
 
-    void start();
+    /// Returns whether KWin granted the interface.
+    bool start();
     void paste(bool terminal);
 
-    static void resetPermission();
-
-private Q_SLOTS:
-    void onResponse(uint code, const QVariantMap &results);
-    void onSessionClosed();
-
 private:
-    enum class Stage { Idle, CreateSession, SelectDevices, Start, Ready, Denied };
-
-    void request(Stage stage, const QString &method, const QVariantList &args, QVariantMap options);
     void sendKey(int keysym, bool pressed);
     void notifyCopiedOnly();
-    void disconnectResponse();
 
-    Stage m_stage = Stage::Idle;
-    QString m_session;
-    QString m_requestPath;
-    QString m_restoreToken;
-    uint m_tokenCounter = 0;
+    org_kde_kwin_fake_input *m_input = nullptr;
     bool m_notified = false;
 };

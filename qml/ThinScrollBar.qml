@@ -13,7 +13,12 @@ ScrollBar {
         radius: width / 2
         color: bar.cs.fgSurfaceVariant
         opacity: bar.active && bar.size < 1 ? 0.5 : 0
-        Behavior on opacity { NumberAnimation { duration: Theme.effects } }
+        Behavior on opacity {
+            enabled: !Motion.reduced
+            NumberAnimation {
+                duration: Theme.effects
+            }
+        }
     }
     background: null
 }

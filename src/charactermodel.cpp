@@ -16,13 +16,14 @@ constexpr int AutoSearchLength = 3;
 
 // Indexed by QChar::Category, whose values are fixed by Qt's binary compatibility.
 const char *const CategoryNames[] = {
-    "Mark, Non-spacing",    "Mark, Spacing Combining", "Mark, Enclosing",      "Number, Decimal Digit", "Number, Letter",
-    "Number, Other",        "Separator, Space",        "Separator, Line",      "Separator, Paragraph",  "Other, Control",
-    "Other, Format",        "Other, Surrogate",        "Other, Private Use",   "Other, Not Assigned",   "Letter, Uppercase",
-    "Letter, Lowercase",    "Letter, Titlecase",       "Letter, Modifier",     "Letter, Other",         "Punctuation, Connector",
-    "Punctuation, Dash",    "Punctuation, Open",       "Punctuation, Close",   "Punctuation, Initial Quote",
-    "Punctuation, Final Quote", "Punctuation, Other",  "Symbol, Math",         "Symbol, Currency",      "Symbol, Modifier",
-    "Symbol, Other",
+    "Mark, Non-spacing",        "Mark, Spacing Combining", "Mark, Enclosing",    "Number, Decimal Digit",
+    "Number, Letter",           "Number, Other",           "Separator, Space",   "Separator, Line",
+    "Separator, Paragraph",     "Other, Control",          "Other, Format",      "Other, Surrogate",
+    "Other, Private Use",       "Other, Not Assigned",     "Letter, Uppercase",  "Letter, Lowercase",
+    "Letter, Titlecase",        "Letter, Modifier",        "Letter, Other",      "Punctuation, Connector",
+    "Punctuation, Dash",        "Punctuation, Open",       "Punctuation, Close", "Punctuation, Initial Quote",
+    "Punctuation, Final Quote", "Punctuation, Other",      "Symbol, Math",       "Symbol, Currency",
+    "Symbol, Modifier",         "Symbol, Other",
 };
 }
 
@@ -131,6 +132,11 @@ void CharacterModel::setBlockIndex(int index)
 
 void CharacterModel::reset()
 {
+    const bool atDefaults = !m_rows.isEmpty() && (!m_search || m_search->text().isEmpty()) && sectionIndex() == 0 && blockIndex() == 0;
+    if (atDefaults) {
+        m_savedSection = m_savedBlock = 0;
+        return; // Every open lands here, and the list is thousands of rows.
+    }
     m_batching = true;
     if (m_search) {
         m_search->clear();
@@ -228,13 +234,21 @@ QString CharacterModel::nameAt(int row) const
     if (!model || row < 0 || row >= m_rows.size() || model->columnCount() == 0) {
         return {};
     }
+    const char32_t codePoint = m_rows.at(row).codePoint;
+    if (const auto known = m_names.constFind(codePoint); known != m_names.constEnd()) {
+        return known.value();
+    }
     // KCharSelect has no public name lookup, but its tooltip is
     // "<glyph><br />NAME<br />code points...".
     static const QRegularExpression lineBreak(QStringLiteral("<br\\s*/?>"));
     const int columns = model->columnCount();
     const int source = m_rows.at(row).sourceIndex;
     const QString tooltip = model->data(model->index(source / columns, source % columns), Qt::ToolTipRole).toString();
-    return QTextDocumentFragment::fromHtml(tooltip.section(lineBreak, 1, 1)).toPlainText().trimmed();
+    const QString name = QTextDocumentFragment::fromHtml(tooltip.section(lineBreak, 1, 1)).toPlainText().trimmed();
+    if (!name.isEmpty()) {
+        m_names.insert(codePoint, name);
+    }
+    return name;
 }
 
 QString CharacterModel::categoryAt(int row) const

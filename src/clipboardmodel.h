@@ -3,6 +3,7 @@
 #include "klipperstore.h"
 
 #include <QAbstractListModel>
+#include <QHash>
 #include <QSize>
 
 class QMimeData;
@@ -58,6 +59,7 @@ private:
     struct Entry {
         ClipItem item;
         ClipFormats pinnedFormats;
+        QByteArray imageBytes; // The decodable image in pinnedFormats, if any.
         bool pinned = false;
         bool kept = false;
         QString preview;
@@ -67,17 +69,20 @@ private:
 
     void rebuild();
     void retryImages();
-    void measureImage(Entry &entry);
+    void measureImage(Entry &entry, const QHash<QString, QSize> &known);
+    void showEntries(const QList<Entry> &target);
+    QList<Entry> matching(const QList<Entry> &entries) const;
     static bool isInHistory(const Pin &pin, const QList<ClipItem> &items);
-    QList<int> matchingRows(const QList<Entry> &entries) const;
 
     KlipperStore *m_store;
     PinStore *m_pins;
     ClipImageProvider *m_provider = nullptr;
     QTimer *m_imageRetry;
     QList<Entry> m_entries;
-    QList<int> m_rows; // Visible row to index in m_entries.
+    QList<Entry> m_visible; // What the view shows: m_entries that match the filter.
+    QHash<QString, QSize> m_imageSizes; // Content-addressed, so a size never goes stale.
     QString m_filter;
+    bool m_resetOnNextUpdate = true; // Nothing animates while the popup is closed.
     bool m_missingImage = false;
     int m_imageRetries = 0;
 };

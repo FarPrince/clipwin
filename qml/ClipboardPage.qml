@@ -68,17 +68,79 @@ Item {
         anchors.topMargin: search.height + 8
         clip: true
         spacing: 2
+        cacheBuffer: 160
+        readonly property bool scrolling: wheel.active || moving || bar.pressed
         model: page.model
         keyNavigationEnabled: false
         highlight: Item {}
-        highlightMoveDuration: 0
+        highlightMoveDuration: Motion.reduced ? 0 : Theme.fastEffects
+        highlightMoveVelocity: -1
         boundsBehavior: Flickable.StopAtBounds
-        onCountChanged: if (currentIndex < 0 && count > 0) currentIndex = 0
+        onCountChanged: if (currentIndex < 0 && count > 0)
+            currentIndex = 0
+
+        add: Transition {
+            enabled: !Motion.reduced
+            NumberAnimation {
+                property: "opacity"
+                from: 0
+                to: 1
+                duration: Theme.effects
+            }
+            NumberAnimation {
+                property: "scale"
+                from: 0.92
+                to: 1
+                duration: Theme.spatial
+                easing.type: Easing.OutBack
+                easing.overshoot: Theme.overshoot
+            }
+        }
+        remove: Transition {
+            enabled: !Motion.reduced
+            NumberAnimation {
+                property: "opacity"
+                to: 0
+                duration: Theme.fastEffects
+            }
+            NumberAnimation {
+                property: "scale"
+                to: 0.92
+                duration: Theme.fastEffects
+                easing.type: Easing.InCubic
+            }
+        }
+        move: Transition {
+            enabled: !Motion.reduced
+            NumberAnimation {
+                property: "y"
+                duration: Theme.spatial
+                easing.type: Easing.OutBack
+                easing.overshoot: Theme.overshoot
+            }
+        }
+        displaced: Transition {
+            enabled: !Motion.reduced
+            NumberAnimation {
+                property: "y"
+                duration: Theme.spatial
+                easing.type: Easing.OutBack
+                easing.overshoot: Theme.overshoot
+            }
+            // An entry displaced partway through its own add or remove has to finish it.
+            NumberAnimation {
+                properties: "opacity,scale"
+                to: 1
+                duration: Theme.effects
+            }
+        }
 
         WheelScroll {
+            id: wheel
             view: list
         }
         ScrollBar.vertical: ThinScrollBar {
+            id: bar
             cs: page.cs
         }
 
@@ -96,9 +158,30 @@ Item {
             readonly property bool hasImage: imageUrl !== ""
             readonly property bool isCurrent: ListView.isCurrentItem
             property real t: isCurrent ? 1 : 0
-            Behavior on t { NumberAnimation { duration: Theme.fastSpatial; easing.type: Easing.OutBack; easing.overshoot: Theme.fastOvershoot } }
+            Behavior on t {
+                enabled: !Motion.reduced
+                NumberAnimation {
+                    duration: Theme.fastSpatial
+                    easing.type: Easing.OutBack
+                    easing.overshoot: Theme.fastOvershoot
+                }
+            }
             readonly property real amount: Math.max(0, Math.min(1, t))
             readonly property color fg: Theme.mix(page.cs.fgSurface, page.cs.fgPrimary, amount)
+
+            Component.onCompleted: if (list.scrolling && !Motion.reduced)
+                appear.start()
+
+            // Rows made ahead of the view finish this unseen, so it only shows when scrolling outruns them.
+            NumberAnimation {
+                id: appear
+                target: entry
+                property: "opacity"
+                from: 0
+                to: 1
+                duration: Theme.effects
+                easing.type: Easing.OutCubic
+            }
 
             width: ListView.view.width
             height: Math.max(48, (hasImage ? imageHeight : label.implicitHeight) + 20)
@@ -112,7 +195,14 @@ Item {
                 border.width: entry.isCurrent ? 2 : 0
                 border.color: page.cs.surfaceContainerHigh
                 scale: entryArea.pressed ? 0.98 : 1
-                Behavior on scale { NumberAnimation { duration: Theme.fastSpatial; easing.type: Easing.OutBack; easing.overshoot: Theme.fastOvershoot } }
+                Behavior on scale {
+                    enabled: !Motion.reduced
+                    NumberAnimation {
+                        duration: Theme.fastSpatial
+                        easing.type: Easing.OutBack
+                        easing.overshoot: Theme.fastOvershoot
+                    }
+                }
 
                 StateLayer {
                     tint: entry.fg
@@ -161,6 +251,7 @@ Item {
                 anchors.topMargin: 4
 
                 IconButton {
+                    id: pinButton
                     objectName: "pinButton"
                     cs: page.cs
                     icon: Icons.pushPin
@@ -168,19 +259,53 @@ Item {
                     toggled: entry.pinned
                     fg: entry.pinned ? page.cs.fgSecondaryContainer : Theme.mix(page.cs.fgSurfaceVariant, page.cs.fgPrimary, entry.amount)
                     tip: entry.pinned ? qsTr("Unpin") : qsTr("Pin so it survives Clear all")
-                    // Later, because the change rebuilds this delegate.
+                    // Later, because the change can remove this delegate.
                     onClicked: Qt.callLater(page.model.togglePin, entry.index)
+                    onToggledChanged: if (!Motion.reduced)
+                        pinPop.restart()
+
+                    NumberAnimation {
+                        id: pinPop
+                        target: pinButton
+                        property: "scale"
+                        from: 0.8
+                        to: 1
+                        duration: Theme.fastSpatial
+                        easing.type: Easing.OutBack
+                        easing.overshoot: Theme.fastOvershoot
+                    }
                 }
 
-                IconButton {
-                    objectName: "hideButton"
-                    visible: !entry.pinned
-                    cs: page.cs
-                    icon: Icons.close
-                    iconSize: 18
-                    fg: Theme.mix(page.cs.fgSurfaceVariant, page.cs.fgPrimary, entry.amount)
-                    tip: qsTr("Hide from ClipWin only. It stays in Klipper's history until Clear all.")
-                    onClicked: Qt.callLater(page.model.hideEntry, entry.index)
+                // Narrows as well as fades, so the pin button glides to the edge.
+                Item {
+                    width: entry.pinned ? 0 : 40
+                    height: 40
+                    clip: true
+                    visible: width > 0
+                    opacity: entry.pinned ? 0 : 1
+                    Behavior on width {
+                        enabled: !Motion.reduced
+                        NumberAnimation {
+                            duration: Theme.fastSpatial
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                    Behavior on opacity {
+                        enabled: !Motion.reduced
+                        NumberAnimation {
+                            duration: Theme.fastEffects
+                        }
+                    }
+
+                    IconButton {
+                        objectName: "hideButton"
+                        cs: page.cs
+                        icon: Icons.close
+                        iconSize: 18
+                        fg: Theme.mix(page.cs.fgSurfaceVariant, page.cs.fgPrimary, entry.amount)
+                        tip: qsTr("Hide from ClipWin only. It stays in Klipper's history until Clear all.")
+                        onClicked: Qt.callLater(page.model.hideEntry, entry.index)
+                    }
                 }
             }
         }
@@ -188,8 +313,14 @@ Item {
 
     Text {
         anchors.fill: list
-        visible: list.count === 0
-        text: qsTr("Nothing here yet.\nCopied items will show up in this list.")
+        opacity: list.count === 0 ? 1 : 0
+        Behavior on opacity {
+            enabled: !Motion.reduced
+            NumberAnimation {
+                duration: Theme.effects
+            }
+        }
+        text: search.text.length > 0 ? qsTr("No matches.") : qsTr("Nothing here yet.\nCopied items will show up in this list.")
         color: page.cs.fgSurfaceVariant
         font.pixelSize: Theme.body
         horizontalAlignment: Text.AlignHCenter

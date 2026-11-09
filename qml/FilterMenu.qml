@@ -12,10 +12,16 @@ Item {
     property int current: 0
     readonly property bool opened: popup.visible
     signal activated(int index)
-    signal dismissed()
+    signal dismissed
 
     implicitHeight: 40
     opacity: enabled ? 1 : 0.38
+    Behavior on opacity {
+        enabled: !Motion.reduced
+        NumberAnimation {
+            duration: Theme.effects
+        }
+    }
 
     function open() {
         popup.open();
@@ -53,7 +59,14 @@ Item {
             size: 20
             color: menu.cs.fgSurfaceVariant
             rotation: popup.visible ? 180 : 0
-            Behavior on rotation { NumberAnimation { duration: Theme.fastSpatial; easing.type: Easing.OutBack; easing.overshoot: Theme.fastOvershoot } }
+            Behavior on rotation {
+                enabled: !Motion.reduced
+                NumberAnimation {
+                    duration: Theme.fastSpatial
+                    easing.type: Easing.OutBack
+                    easing.overshoot: Theme.fastOvershoot
+                }
+            }
         }
     }
 
@@ -83,12 +96,37 @@ Item {
         onClosed: menu.dismissed()
 
         enter: Transition {
-            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.effects }
-            NumberAnimation { property: "scale"; from: 0.86; to: 1; duration: Theme.spatial; easing.type: Easing.OutBack; easing.overshoot: Theme.overshoot }
+            enabled: !Motion.reduced
+            NumberAnimation {
+                property: "opacity"
+                from: 0
+                to: 1
+                duration: Theme.effects
+            }
+            NumberAnimation {
+                property: "scale"
+                from: 0.86
+                to: 1
+                duration: Theme.spatial
+                easing.type: Easing.OutBack
+                easing.overshoot: Theme.overshoot
+            }
         }
         exit: Transition {
-            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.fastEffects }
-            NumberAnimation { property: "scale"; from: 1; to: 0.86; duration: Theme.fastEffects; easing.type: Easing.InCubic }
+            enabled: !Motion.reduced
+            NumberAnimation {
+                property: "opacity"
+                from: 1
+                to: 0
+                duration: Theme.fastEffects
+            }
+            NumberAnimation {
+                property: "scale"
+                from: 1
+                to: 0.86
+                duration: Theme.fastEffects
+                easing.type: Easing.InCubic
+            }
         }
 
         background: Rectangle {

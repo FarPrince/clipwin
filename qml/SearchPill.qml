@@ -8,7 +8,7 @@ TextField {
 
     property Scheme cs: Theme.scheme
     signal navigate(int key)
-    signal submitted()
+    signal submitted
 
     implicitHeight: 48
     leftPadding: 44
@@ -30,14 +30,30 @@ TextField {
         x: 14
         icon: Icons.search
         size: 20
-        color: field.cs.fgSurfaceVariant
+        color: field.activeFocus ? field.cs.primary : field.cs.fgSurfaceVariant
+        Behavior on color {
+            enabled: !Motion.reduced
+            ColorAnimation {
+                duration: Theme.effects
+            }
+        }
     }
 
     IconButton {
         anchors.verticalCenter: parent.verticalCenter
         anchors.right: parent.right
         anchors.rightMargin: 4
-        visible: field.text.length > 0
+        property real t: field.text.length > 0 ? 1 : 0
+        Behavior on t {
+            enabled: !Motion.reduced
+            NumberAnimation {
+                duration: Theme.fastSpatial
+                easing.type: Easing.OutBack
+                easing.overshoot: Theme.fastOvershoot
+            }
+        }
+        scale: Math.max(0, t)
+        visible: t > 0
         cs: field.cs
         icon: Icons.close
         iconSize: 18

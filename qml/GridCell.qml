@@ -11,10 +11,17 @@ Item {
     property string tip: ""
     property bool selected: false
     property real glyphSize: 22
-    signal tapped()
+    signal tapped
 
     property real t: selected ? 1 : 0
-    Behavior on t { NumberAnimation { duration: Theme.fastSpatial; easing.type: Easing.OutBack; easing.overshoot: Theme.fastOvershoot } }
+    Behavior on t {
+        enabled: !Motion.reduced
+        NumberAnimation {
+            duration: Theme.fastSpatial
+            easing.type: Easing.OutBack
+            easing.overshoot: Theme.fastOvershoot
+        }
+    }
     readonly property real amount: Math.max(0, Math.min(1, t))
     readonly property color fg: Theme.mix(cs.fgSurface, cs.fgPrimary, amount)
 
@@ -26,7 +33,14 @@ Item {
         border.width: cell.selected ? 2 : 0
         border.color: cell.cs.surfaceContainerHigh
         scale: area.pressed ? 0.92 : 1
-        Behavior on scale { NumberAnimation { duration: Theme.fastSpatial; easing.type: Easing.OutBack; easing.overshoot: Theme.fastOvershoot } }
+        Behavior on scale {
+            enabled: !Motion.reduced
+            NumberAnimation {
+                duration: Theme.fastSpatial
+                easing.type: Easing.OutBack
+                easing.overshoot: Theme.fastOvershoot
+            }
+        }
 
         StateLayer {
             tint: cell.fg

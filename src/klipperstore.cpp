@@ -69,10 +69,11 @@ bool KlipperStore::loadFromDatabase()
             QSqlQuery version(db);
             if (version.exec(QStringLiteral("SELECT db_version FROM version")) && version.next() && version.value(0).toInt() == KnownSchemaVersion) {
                 QSqlQuery query(db);
-                ok = query.exec(QStringLiteral("SELECT m.uuid, m.text, m.last_used_time, "
-                                               "(SELECT a.data_uuid FROM aux a WHERE a.uuid = m.uuid AND a.mimetype LIKE 'image/%' "
-                                               " ORDER BY a.mimetype = 'image/png' DESC LIMIT 1) "
-                                               "FROM main m ORDER BY m.last_used_time DESC, m.added_time DESC"));
+                ok =
+                    query.exec(QStringLiteral("SELECT m.uuid, m.text, m.last_used_time, "
+                                              "(SELECT a.data_uuid FROM aux a WHERE a.uuid = m.uuid AND a.mimetype LIKE 'image/%' "
+                                              " ORDER BY a.mimetype = 'image/png' DESC LIMIT 1) "
+                                              "FROM main m ORDER BY m.last_used_time DESC, m.added_time DESC"));
                 while (ok && query.next()) {
                     ClipItem item;
                     item.id = query.value(0).toString();

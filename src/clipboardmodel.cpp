@@ -5,16 +5,18 @@
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QFileInfo>
-#include <QSet>
 #include <QHash>
 #include <QImageReader>
 #include <QMimeData>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QQuickImageProvider>
+#include <QSet>
 #include <QTimer>
 
 #include <algorithm>
+#include <iterator>
+#include <utility>
 
 namespace
 {
@@ -34,6 +36,24 @@ QMimeData *toMimeData(const ClipFormats &formats, const QString &text)
         data->setText(text);
     }
     return data;
+}
+
+/// A format that sorts first isn't necessarily one Qt has a decoder for.
+QByteArray decodableImage(const ClipFormats &formats)
+{
+    for (auto it = formats.begin(); it != formats.end(); ++it) {
+        if (!it.key().startsWith(QLatin1String("image/"))) {
+            continue;
+        }
+        QByteArray bytes = it.value();
+        QBuffer buffer(&bytes);
+        QImageReader reader(&buffer);
+        reader.setDecideFormatFromContent(true);
+        if (reader.canRead()) {
+            return bytes;
+        }
+    }
+    return {};
 }
 
 QSize fittedSize(const QSize &natural)
@@ -124,15 +144,15 @@ QQuickImageProvider *ClipboardModel::createImageProvider()
 
 int ClipboardModel::rowCount(const QModelIndex &parent) const
 {
-    return parent.isValid() ? 0 : int(m_rows.size());
+    return parent.isValid() ? 0 : int(m_visible.size());
 }
 
 QVariant ClipboardModel::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid() || index.row() >= m_rows.size()) {
+    if (!index.isValid() || index.row() >= m_visible.size()) {
         return {};
     }
-    const Entry &entry = m_entries.at(m_rows.at(index.row()));
+    const Entry &entry = m_visible.at(index.row());
     switch (role) {
     case PreviewRole:
         return entry.preview;
@@ -171,73 +191,79 @@ void ClipboardModel::setFilter(const QString &filter)
         return;
     }
     m_filter = filter;
-    beginResetModel();
-    m_rows = matchingRows(m_entries);
-    endResetModel();
+    m_resetOnNextUpdate = true; // New results replace the old at once, without row animations.
+    showEntries(matching(m_entries));
     Q_EMIT filterChanged();
 }
 
 void ClipboardModel::prepareToOpen()
 {
-    setFilter({});
+    if (!m_filter.isEmpty()) {
+        m_filter.clear();
+        Q_EMIT filterChanged();
+    }
     m_imageRetries = 0;
-    rebuild();
+    m_resetOnNextUpdate = true;
+    m_store->reload(); // Its changed signal runs rebuild().
 }
 
-void ClipboardModel::measureImage(Entry &entry)
+void ClipboardModel::measureImage(Entry &entry, const QHash<QString, QSize> &known)
 {
     const bool ownCopy = entry.pinned || entry.kept;
-    QByteArray bytes;
     if (ownCopy) {
-        for (auto it = entry.pinnedFormats.begin(); it != entry.pinnedFormats.end() && bytes.isEmpty(); ++it) {
-            if (it.key().startsWith(QLatin1String("image/"))) {
-                bytes = it.value();
-            }
-        }
-        if (bytes.isEmpty()) {
+        entry.imageBytes = decodableImage(entry.pinnedFormats);
+        if (entry.imageBytes.isEmpty()) {
             return;
         }
     }
-    QBuffer buffer(&bytes);
-    QImageReader reader;
-    if (ownCopy) {
-        reader.setDevice(&buffer);
-    } else if (!entry.item.imagePath.isEmpty()) {
-        reader.setFileName(entry.item.imagePath);
-    }
-    reader.setDecideFormatFromContent(true);
-    reader.setAutoTransform(true);
-    if (!reader.device() || !reader.canRead()) {
-        // Klipper can add the row before its image is attached or its file is
-        // written, which shows up as an unreadable file or a blank entry.
-        if (!ownCopy && (!entry.item.imagePath.isEmpty() || entry.item.text.trimmed().isEmpty())) {
-            m_missingImage = true;
+    const QString key = (ownCopy ? QStringLiteral("own:") : QStringLiteral("klipper:")) + entry.item.id;
+    QSize natural = known.value(key);
+    if (!natural.isValid()) {
+        QBuffer buffer(&entry.imageBytes);
+        QImageReader reader;
+        if (ownCopy) {
+            reader.setDevice(&buffer);
+        } else if (!entry.item.imagePath.isEmpty()) {
+            reader.setFileName(entry.item.imagePath);
         }
-        return;
+        reader.setDecideFormatFromContent(true);
+        reader.setAutoTransform(true);
+        if (!reader.device() || !reader.canRead()) {
+            // Klipper can add the row before its image is attached or its file is
+            // written, which shows up as an unreadable file or a blank entry.
+            if (!ownCopy && (!entry.item.imagePath.isEmpty() || entry.item.text.trimmed().isEmpty())) {
+                m_missingImage = true;
+            }
+            return;
+        }
+        natural = reader.size();
     }
-    entry.imageSize = fittedSize(reader.size());
+    m_imageSizes.insert(key, natural);
+    entry.imageSize = fittedSize(natural);
     entry.imageUrl = QStringLiteral("image://clip/") + providerId(entry.item.id);
 }
 
-QList<int> ClipboardModel::matchingRows(const QList<Entry> &entries) const
+QList<ClipboardModel::Entry> ClipboardModel::matching(const QList<Entry> &entries) const
 {
     const QString needle = m_filter.trimmed();
-    QList<int> rows;
-    for (int i = 0; i < entries.size(); ++i) {
-        if (needle.isEmpty() || entries.at(i).item.text.contains(needle, Qt::CaseInsensitive)) {
-            rows.append(i);
-        }
+    if (needle.isEmpty()) {
+        return entries;
     }
-    return rows;
+    QList<Entry> result;
+    std::copy_if(entries.begin(), entries.end(), std::back_inserter(result), [&](const Entry &entry) {
+        return entry.item.text.contains(needle, Qt::CaseInsensitive);
+    });
+    return result;
 }
 
 void ClipboardModel::rebuild()
 {
     QList<Entry> entries;
     m_missingImage = false;
+    const QHash<QString, QSize> knownSizes = std::exchange(m_imageSizes, {});
 
     const auto addEntry = [&](Entry entry) {
-        measureImage(entry);
+        measureImage(entry, knownSizes);
         if (entry.imageUrl.isEmpty()) {
             QString text = entry.item.text.trimmed().left(PreviewSourceChars);
             text.replace(QLatin1Char('\t'), QStringLiteral("    "));
@@ -280,50 +306,86 @@ void ClipboardModel::rebuild()
     if (m_provider) {
         QHash<QString, ClipImageProvider::Source> sources;
         for (const Entry &entry : std::as_const(entries)) {
-            if (entry.imageUrl.isEmpty()) {
-                continue;
+            if (!entry.imageUrl.isEmpty()) {
+                sources.insert(providerId(entry.item.id), {entry.pinned || entry.kept ? QString() : entry.item.imagePath, entry.imageBytes});
             }
-            ClipImageProvider::Source source;
-            source.path = entry.pinned || entry.kept ? QString() : entry.item.imagePath;
-            for (auto it = entry.pinnedFormats.begin(); it != entry.pinnedFormats.end() && source.bytes.isEmpty(); ++it) {
-                if (it.key().startsWith(QLatin1String("image/"))) {
-                    source.bytes = it.value();
-                }
-            }
-            sources.insert(providerId(entry.item.id), source);
         }
         m_provider->setSources(sources);
     }
 
-    // The same entries in the same order update in place, because a reset
-    // would lose the list's scroll position and selection.
-    const QList<int> rows = matchingRows(entries);
-    const bool sameShape = rows == m_rows && entries.size() == m_entries.size()
-        && std::equal(entries.begin(), entries.end(), m_entries.begin(), [](const Entry &a, const Entry &b) {
-               return a.item.id == b.item.id && a.pinned == b.pinned && a.item.lastUsed == b.item.lastUsed;
-           });
-    if (sameShape) {
-        const QList<Entry> old = m_entries;
-        m_entries = entries;
-        for (int row = 0; row < m_rows.size(); ++row) {
-            const Entry &before = old.at(m_rows.at(row));
-            const Entry &after = m_entries.at(m_rows.at(row));
-            if (before.preview != after.preview || before.imageUrl != after.imageUrl || before.imageSize != after.imageSize) {
-                Q_EMIT dataChanged(index(row), index(row));
-            }
-        }
-    } else {
-        beginResetModel();
-        m_entries = entries;
-        m_rows = rows;
-        endResetModel();
-    }
+    m_entries = entries;
+    showEntries(matching(m_entries));
 
     if (!m_missingImage) {
         m_imageRetries = 0;
     } else if (m_imageRetries < ImageMaxRetries && !m_imageRetry->isActive()) {
         ++m_imageRetries;
         m_imageRetry->start();
+    }
+}
+
+void ClipboardModel::showEntries(const QList<Entry> &target)
+{
+    if (std::exchange(m_resetOnNextUpdate, false)) {
+        beginResetModel();
+        m_visible = target;
+        endResetModel();
+        return;
+    }
+
+    // Row-by-row changes keep the scroll position and selection, and are what
+    // lets the view animate entries in, out and to their new places.
+    QSet<QString> wanted;
+    wanted.reserve(target.size());
+    for (const Entry &entry : target) {
+        wanted.insert(entry.item.id);
+    }
+    for (int last = int(m_visible.size()) - 1; last >= 0;) {
+        if (wanted.contains(m_visible.at(last).item.id)) {
+            --last;
+            continue;
+        }
+        int first = last;
+        while (first > 0 && !wanted.contains(m_visible.at(first - 1).item.id)) {
+            --first;
+        }
+        beginRemoveRows({}, first, last);
+        m_visible.remove(first, last - first + 1);
+        endRemoveRows();
+        last = first - 1;
+    }
+
+    for (int row = 0; row < target.size(); ++row) {
+        const Entry &after = target.at(row);
+        int from = row;
+        while (from < m_visible.size() && m_visible.at(from).item.id != after.item.id) {
+            ++from;
+        }
+        if (from == m_visible.size()) {
+            beginInsertRows({}, row, row);
+            m_visible.insert(row, after);
+            endInsertRows();
+            continue;
+        }
+        if (from != row) {
+            beginMoveRows({}, from, from, {}, row);
+            m_visible.move(from, row);
+            endMoveRows();
+        }
+        const Entry &before = m_visible.at(row);
+        const bool changed =
+            before.preview != after.preview || before.imageUrl != after.imageUrl || before.imageSize != after.imageSize || before.pinned != after.pinned;
+        m_visible[row] = after;
+        if (changed) {
+            Q_EMIT dataChanged(index(row), index(row));
+        }
+    }
+
+    // Only reachable if an id was listed twice and now isn't.
+    if (m_visible.size() > target.size()) {
+        beginRemoveRows({}, int(target.size()), int(m_visible.size()) - 1);
+        m_visible.resize(target.size());
+        endRemoveRows();
     }
 }
 
@@ -346,31 +408,27 @@ bool ClipboardModel::isInHistory(const Pin &pin, const QList<ClipItem> &items)
 
 void ClipboardModel::retryImages()
 {
-    m_store->reload();
-    rebuild();
+    m_store->reload(); // Its changed signal runs rebuild().
 }
 
 void ClipboardModel::pick(int row)
 {
-    if (row < 0 || row >= m_rows.size()) {
+    if (row < 0 || row >= m_visible.size()) {
         return;
     }
-    const Entry &entry = m_entries.at(m_rows.at(row));
+    const Entry &entry = m_visible.at(row);
     Q_EMIT picked(toMimeData(entry.pinned || entry.kept ? entry.pinnedFormats : m_store->formats(entry.item), entry.item.text));
 }
 
 void ClipboardModel::togglePin(int row)
 {
-    if (row < 0 || row >= m_rows.size()) {
+    if (row < 0 || row >= m_visible.size()) {
         return;
     }
-    const Entry entry = m_entries.at(m_rows.at(row));
+    const Entry entry = m_visible.at(row);
     if (entry.pinned) {
         m_store->reload(); // Clear all may have only just happened.
-        const auto items = m_store->items();
-        const bool inHistory = std::any_of(items.begin(), items.end(), [&](const ClipItem &item) {
-            return item.id == entry.item.id;
-        });
+        const bool inHistory = isInHistory(Pin{entry.item.id, entry.item.text, entry.pinnedFormats}, m_store->items());
         m_pins->unpin(entry.item.id, !inHistory);
         if (!inHistory) {
             Q_EMIT handBack(toMimeData(entry.pinnedFormats, entry.item.text));
@@ -383,10 +441,10 @@ void ClipboardModel::togglePin(int row)
 
 void ClipboardModel::hideEntry(int row)
 {
-    if (row < 0 || row >= m_rows.size()) {
+    if (row < 0 || row >= m_visible.size()) {
         return;
     }
-    const Entry entry = m_entries.at(m_rows.at(row));
+    const Entry entry = m_visible.at(row);
     if (entry.kept) {
         m_pins->forgetKept(entry.item.id);
     } else {

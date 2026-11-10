@@ -23,7 +23,7 @@ KDE Plasma 6 on Wayland. The RPM is built for Fedora 45 on x86_64.
 Download the RPM from the [latest release](https://github.com/FarPrince/clipwin/releases/latest). It isn't signed, so dnf needs `--nogpgcheck`:
 
 ```bash
-sudo dnf install --nogpgcheck ./clipwin-2.0-1.fc45.x86_64.rpm
+sudo dnf install --nogpgcheck ./clipwin-2.0.1-1.fc45.x86_64.rpm
 ```
 
 Log out and back in, or set it up right away:

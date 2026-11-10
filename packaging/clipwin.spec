@@ -74,6 +74,7 @@ install -pm 644 packaging/org.kde.clipwin-setup.desktop %{buildroot}%{_sysconfdi
 %changelog
 * Tue Nov 10 2026 FarPrince <FarPrince@users.noreply.github.com> - 2.0.1-1
 - Fix clipwin-setup reporting failure after it had taken Meta+V
+- Fix touchpad flings stopping after one frame in the clipboard list
 
 * Mon Nov 09 2026 FarPrince <FarPrince@users.noreply.github.com> - 2.0-1
 - First packaged release, using Meta+V

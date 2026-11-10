@@ -156,8 +156,9 @@ WheelHandler {
         onTriggered: {
             const t = Math.min(1, elapsedTime / length);
             const position = from + distance * (1 - Math.pow(1 - t, decel));
-            handler.view[handler.axis] = handler.clamped(position);
-            if (t >= 1 || handler.view[handler.axis] !== position) {
+            const target = handler.clamped(position);
+            handler.view[handler.axis] = target;
+            if (t >= 1 || target !== position) {
                 stop();
             }
         }

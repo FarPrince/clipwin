@@ -22,3 +22,6 @@ qt_add_qml_module(clipwin-ui
         fonts/MaterialIconsRound-Regular.otf
         shaders/rounded.frag.qsb
 )
+# AOT-compiled QML references private Qt symbols, which makes RPM require
+# Qt_X.Y_PRIVATE_API and blocks every Qt minor upgrade. Bytecode only avoids that.
+set_target_properties(clipwin-ui PROPERTIES QT_QMLCACHEGEN_ARGUMENTS "--only-bytecode")

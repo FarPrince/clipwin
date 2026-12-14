@@ -2,7 +2,7 @@
 %global debug_package %{nil}
 
 Name:           clipwin
-Version:        2.0.2
+Version:        2.0.3
 Release:        1%{?dist}
 Summary:        Windows-style clipboard, emoji and symbol popup for KDE Plasma
 # The project hasn't chosen a license yet.
@@ -72,6 +72,10 @@ install -pm 644 packaging/org.kde.clipwin-setup.desktop %{buildroot}%{_sysconfdi
 %config(noreplace) %{_sysconfdir}/xdg/autostart/org.kde.clipwin-setup.desktop
 
 %changelog
+* Mon Dec 14 2026 FarPrince <128195764+FarPrince@users.noreply.github.com> - 2.0.3-1
+- Only use Klipper history ids and file names that are plain names, so none can point outside the history folder
+- Internal cleanup of duplicated code
+
 * Sun Dec 13 2026 FarPrince <128195764+FarPrince@users.noreply.github.com> - 2.0.2-1
 - Build QML as bytecode only: the binary no longer requires libQt6Qml.so.6(Qt_X.Y_PRIVATE_API), so Qt minor upgrades are no longer blocked by this package
 

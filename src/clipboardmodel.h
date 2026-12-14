@@ -74,6 +74,10 @@ private:
         QByteArray bytes; // For an entry with its own copy: the format that can be decoded.
     };
 
+    bool validRow(int row) const
+    {
+        return row >= 0 && row < m_visible.size();
+    }
     void rebuild();
     void retryImages();
     void measureImage(Entry &entry, const QHash<QString, MeasuredImage> &known);

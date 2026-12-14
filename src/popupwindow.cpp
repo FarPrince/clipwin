@@ -67,8 +67,7 @@ const QStringList DefaultTerminalClasses = {
 }
 
 PopupWindow::PopupWindow(KlipperStore *store, PinStore *pins, PasteInjector *injector)
-    : m_store(store)
-    , m_injector(injector)
+    : m_injector(injector)
     , m_clipboard(new ClipboardModel(store, pins, this))
     , m_symbols(new CharacterModel(this))
     , m_colors(new ColorScheme(this))
@@ -115,12 +114,7 @@ PopupWindow::PopupWindow(KlipperStore *store, PinStore *pins, PasteInjector *inj
     connect(m_clipboard, &ClipboardModel::picked, this, &PopupWindow::commit);
     connect(m_clipboard, &ClipboardModel::handBack, this, [this](QMimeData *data) {
         Q_EMIT handedBack(data->text());
-        if (m_injector) {
-            // The popup still has focus here, which Wayland requires.
-            QApplication::clipboard()->setMimeData(data);
-        } else {
-            delete data;
-        }
+        putOnClipboard(data); // The popup still has focus here, which Wayland requires.
     });
 
     connect(this, &QWindow::visibleChanged, this, [this](bool visible) {
@@ -218,17 +212,20 @@ void PopupWindow::commit(QMimeData *data)
         return;
     }
     Q_EMIT committed(data->text());
-    if (m_injector) {
-        // Wayland only honours clipboard changes from the focused client, so this
-        // has to happen before hiding. The clipboard takes ownership of data.
-        QApplication::clipboard()->setMimeData(data);
-    } else {
-        delete data;
-    }
+    putOnClipboard(data); // Before hiding, because Wayland only honours the focused client.
     hide(); // At once, because the paste shouldn't wait on an animation.
     m_pastePending = true;
     m_pasteDelay->start();
     m_pasteGiveUp->start();
+}
+
+void PopupWindow::putOnClipboard(QMimeData *data)
+{
+    if (m_injector) {
+        QApplication::clipboard()->setMimeData(data); // Takes ownership.
+    } else {
+        delete data;
+    }
 }
 
 void PopupWindow::WindowActivated(const QString &windowId)

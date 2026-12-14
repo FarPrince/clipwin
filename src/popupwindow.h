@@ -38,12 +38,12 @@ private Q_SLOTS:
 
 private:
     void commit(QMimeData *data);
+    void putOnClipboard(QMimeData *data);
     void tryPaste();
     void abandonPaste();
     void place(int x, int y);
     bool isTerminal(const QString &windowClass) const;
 
-    KlipperStore *m_store;
     PasteInjector *m_injector;
     ClipboardModel *m_clipboard;
     CharacterModel *m_symbols;

@@ -496,7 +496,7 @@ void ClipboardModel::retryImages()
 
 void ClipboardModel::pick(int row)
 {
-    if (row < 0 || row >= m_visible.size()) {
+    if (!validRow(row)) {
         return;
     }
     const Entry &entry = m_visible.at(row);
@@ -505,7 +505,7 @@ void ClipboardModel::pick(int row)
 
 void ClipboardModel::togglePin(int row)
 {
-    if (row < 0 || row >= m_visible.size()) {
+    if (!validRow(row)) {
         return;
     }
     const Entry entry = m_visible.at(row);
@@ -529,7 +529,7 @@ void ClipboardModel::togglePin(int row)
 
 void ClipboardModel::hideEntry(int row)
 {
-    if (row < 0 || row >= m_visible.size()) {
+    if (!validRow(row)) {
         return;
     }
     const Entry entry = m_visible.at(row);

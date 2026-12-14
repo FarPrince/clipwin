@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 
@@ -33,6 +34,13 @@ void writePrivate(const QString &path, const QByteArray &bytes)
         file.write(bytes);
         file.commit();
     }
+}
+
+// Ids come from Klipper and become file names, so nothing with a separator is used.
+bool isPlainId(const QString &id)
+{
+    static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9_-]+$"));
+    return plain.match(id).hasMatch();
 }
 
 void writeEntry(const QString &path, const Pin &pin)
@@ -107,7 +115,7 @@ bool PinStore::isPinned(const QString &id) const
 
 void PinStore::pin(const QString &id, const QString &text, const ClipFormats &formats)
 {
-    if (isPinned(id)) {
+    if (isPinned(id) || !isPlainId(id)) {
         return;
     }
     forgetKept(id);
@@ -120,7 +128,7 @@ void PinStore::unpin(const QString &id, bool keepCopy)
 {
     if (keepCopy) {
         for (Pin pin : std::as_const(m_pins)) {
-            if (pin.id != id) {
+            if (pin.id != id || !isPlainId(id)) {
                 continue;
             }
             // Re-stamped, because the kept list is ordered by time of unpinning.

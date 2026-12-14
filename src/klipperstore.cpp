@@ -5,6 +5,7 @@
 #include <QDBusMessage>
 #include <QDBusReply>
 #include <QFile>
+#include <QRegularExpression>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -22,6 +23,22 @@ const QString Service = QStringLiteral("org.kde.klipper");
 const QString Path = QStringLiteral("/klipper");
 const QString Interface = QStringLiteral("org.kde.klipper.klipper");
 const QString ConnectionName = QStringLiteral("klipper-readonly");
+
+QSqlDatabase openReadOnly(const QString &file, const QString &connection)
+{
+    QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+    db.setDatabaseName(file);
+    db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=500"));
+    db.open();
+    return db;
+}
+
+// Ids and blob names become path components, so only plain names are trusted.
+bool isPlainName(const QString &name)
+{
+    static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9_-]+$"));
+    return plain.match(name).hasMatch();
+}
 }
 
 KlipperStore::KlipperStore(QObject *parent)
@@ -83,10 +100,8 @@ KlipperStore::DatabaseLoad KlipperStore::loadFromDatabase()
     QList<ClipItem> loaded;
     DatabaseLoad result = DatabaseLoad::Failed;
     {
-        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), ConnectionName);
-        db.setDatabaseName(file);
-        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=500"));
-        if (db.open()) {
+        QSqlDatabase db = openReadOnly(file, ConnectionName);
+        if (db.isOpen()) {
             QSqlQuery version(db);
             if (version.exec(QStringLiteral("SELECT db_version FROM version"))) {
                 if (!version.next() || version.value(0).toInt() != KnownSchemaVersion) {
@@ -100,10 +115,13 @@ KlipperStore::DatabaseLoad KlipperStore::loadFromDatabase()
                         while (query.next()) {
                             ClipItem item;
                             item.id = query.value(0).toString();
+                            if (!isPlainName(item.id)) {
+                                continue;
+                            }
                             item.text = query.value(1).toString();
                             item.lastUsed = query.value(2).toDouble();
                             const QString image = query.value(3).toString();
-                            if (!image.isEmpty()) {
+                            if (isPlainName(image)) {
                                 item.imagePath = m_basePath + QStringLiteral("/data/") + item.id + QLatin1Char('/') + image;
                             }
                             loaded.append(item);
@@ -144,16 +162,17 @@ void KlipperStore::loadFromDBus()
 ClipFormats KlipperStore::formats(const ClipItem &item) const
 {
     ClipFormats result;
-    if (!m_textOnly) {
-        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), ConnectionName + QStringLiteral("-formats"));
-        db.setDatabaseName(m_basePath + QStringLiteral("/history3.sqlite"));
-        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=500"));
-        if (db.open()) {
+    if (!m_textOnly && isPlainName(item.id)) {
+        QSqlDatabase db = openReadOnly(m_basePath + QStringLiteral("/history3.sqlite"), ConnectionName + QStringLiteral("-formats"));
+        if (db.isOpen()) {
             QSqlQuery query(db);
             query.prepare(QStringLiteral("SELECT mimetype, data_uuid FROM aux WHERE uuid = ?"));
             query.addBindValue(item.id);
             if (query.exec()) {
                 while (query.next()) {
+                    if (!isPlainName(query.value(1).toString())) {
+                        continue;
+                    }
                     QFile blob(m_basePath + QStringLiteral("/data/") + item.id + QLatin1Char('/') + query.value(1).toString());
                     if (blob.open(QIODevice::ReadOnly)) {
                         result.insert(query.value(0).toString(), blob.readAll());

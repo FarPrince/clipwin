@@ -1,24 +1,27 @@
-# ClipWin
+<h1 align="center">ClipWin</h1>
 
-A Windows-style Win+V popup for KDE Plasma. Press the shortcut and a panel opens at the mouse with your clipboard history, emoji and every Unicode character. Pick something and it's pasted into the window you were using.
+<p align="center">
+  <b>A Win+V style popup for KDE Plasma 6.</b><br>
+  Clipboard history, emoji and every Unicode character at your mouse pointer. Pick one and it's pasted.
+</p>
+
+<!-- TODO screenshots: docs/images/clipboard.png and docs/images/emoji.png (the test run saves screenshots when given a directory, see below) -->
 
 It builds on what Plasma already has: history comes from Klipper, emoji from Plasma's emoji selector, and characters from KCharSelect.
 
 ## Features
 
-- **Clipboard:** search Klipper's history, with thumbnails for images (PNG, JPEG, GIF, BMP, WebP, HEIC, AVIF, JPEG XL, TIFF, ICO and SVG)
+- **Clipboard:** search Klipper's history, with thumbnails for images (PNG, JPEG, GIF, BMP, WebP, HEIC, AVIF, JPEG XL, TIFF, ICO and SVG).
 - **Pins:** pinned entries survive Clear all. Unpinning one that Klipper has dropped puts it back in Klipper's history.
-- **Hide:** removes an entry from ClipWin only, and it stays in Klipper until Clear all
-- **Emoji and Symbols:** search, categories, skin tones and Unicode blocks
-- **Automatic paste:** sends Ctrl+V, or Ctrl+Shift+V in terminals, with no portal prompt or tray indicator
-- **Keyboard:** type to search, arrows to move, Enter to pick, Tab to change tabs, Esc to close
-- **Follows your desktop:** Material 3 Expressive design using your Plasma accent color, animation speed and scrolling settings
-
-## Requirements
-
-KDE Plasma 6 on Wayland. The RPM is built for Fedora 45 on x86_64.
+- **Hide:** removes an entry from ClipWin only. It stays in Klipper until Clear all.
+- **Emoji and Symbols:** search, categories, skin tones and Unicode blocks.
+- **Automatic paste:** sends Ctrl+V (Ctrl+Shift+V in terminals) with no portal prompt or tray indicator.
+- **Keyboard first:** type to search, arrows to move, Enter to pick, Tab to change tabs, Esc to close.
+- **Looks native:** Material 3 Expressive using your Plasma accent colour, animation speed and scrolling settings.
 
 ## Install
+
+You need KDE Plasma 6 on Wayland. The RPM is built for Fedora 45 on x86_64.
 
 Download the RPM from the [latest release](https://github.com/FarPrince/clipwin/releases/latest). It isn't signed, so dnf needs `--nogpgcheck`:
 
@@ -26,55 +29,69 @@ Download the RPM from the [latest release](https://github.com/FarPrince/clipwin/
 sudo dnf install --nogpgcheck ./clipwin-2.0.3-1.fc45.x86_64.rpm
 ```
 
-Log out and back in, or set it up right away:
+Log out and back in, or set it up right away, then press **Meta+V**:
 
 ```bash
 clipwin-setup
 ```
 
-Then press **Meta+V**. The setup moves Meta+V from Klipper's popup to ClipWin, once for each user.
-
-To give Meta+V back to Klipper, for example before uninstalling:
+The setup moves Meta+V from Klipper's popup to ClipWin, once for each user. To give it back to Klipper, for example before uninstalling:
 
 ```bash
 clipwin-set-shortcut meta-shift-v
 ```
 
-## Build from source
+<details>
+<summary><b>Build from source</b></summary>
 
-On Fedora, install the build dependencies:
+Install the build dependencies:
 
 ```bash
 sudo dnf install cmake gcc-c++ ninja-build wayland-devel qt6-qtbase-devel qt6-qtdeclarative-devel kf6-kwidgetsaddons-devel layer-shell-qt-devel
 ```
 
-Build and install to `~/.local`. This uses Meta+Shift+V, so Klipper keeps Meta+V, and it doesn't start the app:
+Build and install to `~/.local`. This uses Meta+Shift+V so Klipper keeps Meta+V, and it doesn't start the app:
 
 ```bash
 ./scripts/install.sh
 ```
 
-To move this build to Meta+V:
+Move this build to Meta+V:
 
 ```bash
 ./scripts/set-shortcut.sh meta-v
 ```
 
-To build the RPM from the current commit, which also needs `rpm-build`:
+Build the RPM from the current commit (also needs `rpm-build`):
 
 ```bash
 ./packaging/build-rpm.sh
 ```
 
+</details>
+
+<details>
+<summary><b>Run the tests</b></summary>
+
+They run offscreen and take about two minutes. Pass a directory as an argument to save screenshots.
+
+```bash
+cmake -S . -B build -G Ninja -DCLIP_BUILD_TESTS=ON
+cmake --build build
+QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME=kde QT_QUICK_BACKEND=rhi QSG_RHI_BACKEND=opengl QT_FORCE_STDERR_LOGGING=1 build/clipwin-interact
+```
+
+</details>
+
 ## Configuration
 
-ClipWin sends Ctrl+Shift+V to terminals. The list of window classes it treats as terminals is `terminalClasses` in `~/.config/clipwin/clipwin.conf`.
+ClipWin sends Ctrl+Shift+V to terminals. The window classes it treats as terminals are listed as `terminalClasses` in `~/.config/clipwin/clipwin.conf`.
 
 ## Privacy
 
-ClipWin only reads Klipper's history. Hiding an entry doesn't delete it from Klipper, and only Clear all does that. Pinned entries are stored unencrypted in `~/.local/share/clipwin`, in folders only your user can read.
-
-Before pasting, ClipWin checks that focus is back on the window you came from. If it isn't, the entry stays copied and a notification tells you.
+- ClipWin only reads Klipper's history. Hiding an entry doesn't delete it from Klipper. Only Clear all does.
+- Pinned entries are stored unencrypted in `~/.local/share/clipwin`, in folders only your user can read.
+- Before pasting, ClipWin checks that focus is back on the window you came from. If it isn't, the entry stays copied and a notification tells you.
 
 ## Limitations
 

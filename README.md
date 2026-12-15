@@ -103,4 +103,4 @@ clipwin --check-paste
 
 ## License
 
-No license has been chosen yet.
+GPL-3.0-or-later. See [LICENSE](LICENSE).

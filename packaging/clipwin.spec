@@ -6,7 +6,7 @@ Version:        2.0.3
 Release:        1%{?dist}
 Summary:        Windows-style clipboard, emoji and symbol popup for KDE Plasma
 # The project hasn't chosen a license yet.
-License:        LicenseRef-Unspecified
+License:        GPL-3.0-or-later
 URL:            https://github.com/FarPrince/clipwin
 Source0:        %{name}-%{version}.tar.gz
 

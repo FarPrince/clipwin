@@ -5,7 +5,13 @@
   Clipboard history, emoji and every Unicode character at your mouse pointer. Pick one and it's pasted.
 </p>
 
-<!-- TODO screenshots: docs/images/clipboard.png and docs/images/emoji.png (the test run saves screenshots when given a directory, see below) -->
+<p align="center">
+  <img src="docs/images/clipboard.png" width="620" alt="The Clipboard tab of the ClipWin popup, showing a searchable history with pin and hide buttons">
+</p>
+
+<p align="center">
+  <img src="docs/images/emoji.png" width="760" alt="The Emoji and Symbols tabs of the ClipWin popup, with emoji skin tones, a Unicode block picker and a symbol search">
+</p>
 
 It builds on what Plasma already has: history comes from Klipper, emoji from Plasma's emoji selector, and characters from KCharSelect.
 

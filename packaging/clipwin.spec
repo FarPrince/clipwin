@@ -2,10 +2,9 @@
 %global debug_package %{nil}
 
 Name:           clipwin
-Version:        2.0.3
+Version:        2.0.4
 Release:        1%{?dist}
 Summary:        Windows-style clipboard, emoji and symbol popup for KDE Plasma
-# The project hasn't chosen a license yet.
 License:        GPL-3.0-or-later
 URL:            https://github.com/FarPrince/clipwin
 Source0:        %{name}-%{version}.tar.gz
@@ -72,6 +71,9 @@ install -pm 644 packaging/org.kde.clipwin-setup.desktop %{buildroot}%{_sysconfdi
 %config(noreplace) %{_sysconfdir}/xdg/autostart/org.kde.clipwin-setup.desktop
 
 %changelog
+* Sun Dec 20 2026 FarPrince <128195764+FarPrince@users.noreply.github.com> - 2.0.4-1
+- Declare the license as GPL-3.0-or-later in the package
+
 * Mon Dec 14 2026 FarPrince <128195764+FarPrince@users.noreply.github.com> - 2.0.3-1
 - Only use Klipper history ids and file names that are plain names, so none can point outside the history folder
 - Internal cleanup of duplicated code
